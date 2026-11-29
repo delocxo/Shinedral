@@ -33,7 +33,8 @@ class Lexer
         { "va_start", TokenType.VaStart },
         { "va_arg", TokenType.VaArg },
         { "va_end", TokenType.VaEnd },
-        { "erase", TokenType.Erase }
+        { "erase", TokenType.Erase },
+        { "unerase", TokenType.Unerase }
     };
 
     static Dictionary<string, TokenType> s_symbols = new Dictionary<string, TokenType>()

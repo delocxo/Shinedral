@@ -627,6 +627,7 @@ class IrGeneration
             case VaEndExpr vaEndExpr:
                 {
                     var list = GenerateExpr(vaEndExpr.Expr);
+                    ir.VaEnd(list);
                     return ir.ConstNull();
                 }
 

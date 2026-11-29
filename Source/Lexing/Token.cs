@@ -6,7 +6,7 @@
     While, Break, Continue, Null, For,
     Function, Var, Const, Cast, Bitcast,
     Extern, Sizeof, Struct, Variadic, VaStart,
-    VaArg, VaEnd, Erase,
+    VaArg, VaEnd, Erase, Unerase,
 
     Add, Sub, Mul, Div, Mod,
     IsEqual, NotEqual, Less, Greater,
