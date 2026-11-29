@@ -565,6 +565,21 @@ class Parser
             return new EraseExpr(expr, token.Position);
         }
 
+        else if (Match(TokenType.Unerase))
+        {
+            Expect(TokenType.LeftParen);
+
+            var expr = ParseExpr();
+
+            Expect(TokenType.Comma);
+
+            var symbol = ParseSymbol();
+
+            Expect(TokenType.RightParen);
+
+            return new UneraseExpr(expr, symbol, token.Position);
+        }
+
         else if (Match(TokenType.Char))
             return new CharExpr(token.Lexeme[0], token.Position);
 

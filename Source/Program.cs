@@ -1,11 +1,5 @@
 string program = """
-extern function puts(value: u8*) -> i32;
 
-function main() -> i32 {
-    var x: i32 = 100 i32;
-    var y: i64 = cast(x, i64);
-    return 0i32;
-}
 """;
 
 Symbols.Register(

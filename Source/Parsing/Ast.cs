@@ -45,6 +45,8 @@ record BoundVaArgExpr(Expr Expr, Symbol Symbol, Position Position) : Expr(Positi
 record VaEndExpr(Expr Expr, Position Position) : Expr(Position);
 record EraseExpr(Expr Expr, Position Position) : Expr(Position);
 record BoundEraseExpr(Resolved Resolved, Position Position) : Expr(Position);
+record UneraseExpr(Expr Expr, AstSymbol AstSymbol, Position Position) : Expr(Position);
+record BoundUneraseExpr(Expr Expr, Symbol Symbol, Position Position) : Expr(Position);
 
 abstract record AstSymbol(Position Position) : IPosition;
 record AstNameSymbol(string Name, Position Position) : AstSymbol(Position);

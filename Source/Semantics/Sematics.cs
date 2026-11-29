@@ -750,8 +750,18 @@ class Semantics
             case EraseExpr eraseExpr:
                 {
                     var resolved = ResolveExpr(eraseExpr.Expr);
-                    resolved.Symbol.RejectVoid(eraseExpr.Position);
+                    resolved.Symbol.RejectVoid(eraseExpr);
                     return new(new BoundEraseExpr(resolved, eraseExpr.Position), Symbols.VoidPointer);
+                }
+
+            case UneraseExpr uneraseExpr:
+                {
+                    var resolved = ResolveExpr(uneraseExpr.Expr);
+                    if (!resolved.Symbol.Compare(Symbols.VoidPointer))
+                        throw new Error($"Cannot unerase '{resolved.Symbol}'");
+                    var symbol = ResolveSymbol(uneraseExpr.AstSymbol);
+                    symbol.RejectVoid(uneraseExpr);
+                    return new(new BoundUneraseExpr(resolved.Expr, symbol, uneraseExpr.Position), symbol);
                 }
         }
 

@@ -638,6 +638,12 @@ class IrGeneration
                     ir.Store(storage, value);
                     return storage;
                 }
+
+            case BoundUneraseExpr boundUneraseExpr:
+                {
+                    var address = GenerateExpr(boundUneraseExpr.Expr);
+                    return ir.Load(boundUneraseExpr.Symbol.ToIr(this), address);
+                }
         }
 
         throw new UnreachableException(expr.GetType().Name);
