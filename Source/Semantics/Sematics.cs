@@ -1,0 +1,832 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+
+enum VisitState
+{
+    Unvisited,
+    Visiting,
+    Visited
+}
+
+class Semantics
+{
+    public Dictionary<string, FunctionSymbol> BoundFunctions { get; set; } = [];
+    public Dictionary<string, FunctionSymbol> ExternFunctions { get; set; } = [];
+    public Symbol ReturnType { get; set; } = Symbols.Void;
+
+    int loopDepth;
+
+    public List<Stmt> ResolveStmts(List<Stmt> ast, bool registrationPass = false)
+    {
+        List<Stmt> resolved = [];
+
+        if (registrationPass)
+        {
+            foreach (Stmt stmt in ast)
+            {
+                if (stmt is StructStmt structStmt)
+                {
+                    if (!Symbols.Registery.TryAdd(structStmt.Name, new StructSymbol(structStmt.Name, [])))
+                        throw new Error($"'{structStmt.Name}' is already a type", structStmt);
+                }
+            }
+
+            Dictionary<StructSymbol, VisitState> visitStates = [];
+
+            foreach (Stmt stmt in ast)
+            {
+                if (stmt is StructStmt structStmt)
+                {
+                    var symbol = (StructSymbol)Symbols.Registery[structStmt.Name];
+
+                    HashSet<string> knownFields = [];
+                    foreach (var field in structStmt.Fields)
+                    {
+                        if (!knownFields.Add(field.Name))
+                            throw new Error($"'{field.Name}' is a duplicate field from '{structStmt.Name}'");
+                        var fieldSymbol = ResolveSymbol(field.AstSymbol);
+                        symbol.Fields[field.Name] = fieldSymbol;
+                    }
+
+                    visitStates[symbol] = VisitState.Unvisited;
+                }
+            }
+
+            foreach (Stmt stmt in ast)
+            {
+                if (stmt is StructStmt structStmt)
+                {
+                    var symbol = (StructSymbol)Symbols.Registery[structStmt.Name];
+                    VerifyStruct(symbol, visitStates, stmt.Position);
+                }
+            }
+
+            foreach (Stmt stmt in ast)
+            {
+                if (stmt is FunctionStmt functionStmt)
+                {
+                    var functionSymbol = ResolveAndVerfiyFunctionReturnAndParameters(functionStmt);
+                    BoundFunctions[functionStmt.Name] = functionSymbol;
+                }
+
+                if (stmt is ExternStmt externStmt)
+                {
+                    var functionSymbol = ResolveAndVerfiyFunctionReturnAndParameters(externStmt.FunctionStmt);
+                    ExternFunctions[externStmt.FunctionStmt.Name] = functionSymbol;
+                }
+            }
+        }
+
+        foreach (Stmt stmt in ast)
+            resolved.Add(ResolveStmt(stmt));
+
+        return resolved;
+    }
+
+    // Long ass name
+    FunctionSymbol ResolveAndVerfiyFunctionReturnAndParameters(FunctionStmt functionStmt)
+    {
+        if (functionStmt.isVariaic && functionStmt.Parameters.Count < 1)
+            throw new Error($"'{functionStmt.Name}' requires atleast 1 parameter since its variadic", functionStmt);
+
+        HashSet<string> knownParameters = [];
+        List<BoundParameter> boundParameters = [];
+
+        foreach (var parameter in functionStmt.Parameters)
+        {
+            if (!knownParameters.Add(parameter.Name))
+                throw new Error($"'{parameter.Name}' is a duplicate parameter from '{functionStmt.Name}'", parameter);
+            var symbol = ResolveSymbol(parameter.AstSymbol);
+            symbol.RejectVoid(parameter);
+            boundParameters.Add(new(parameter.Name, symbol));
+        }
+
+        var returnSymbol = ResolveSymbol(functionStmt.ReturnSymbol);
+        var functionSymbol = new FunctionSymbol(returnSymbol, boundParameters, functionStmt.Name, functionStmt.isVariaic);
+
+        VerfiyName(functionStmt.Name, functionStmt);
+
+        return functionSymbol;
+    }
+
+    void VerifyStruct(
+        StructSymbol thisStruct,
+        Dictionary<StructSymbol, VisitState> visitStates,
+        Position position)
+    {
+        if (visitStates[thisStruct] is VisitState.Visiting)
+            throw new Error($"Circular structure detected: '{thisStruct}'", position);
+
+        if (visitStates[thisStruct] is VisitState.Visited)
+            return;
+
+        visitStates[thisStruct] = VisitState.Visiting;
+
+        foreach (var field in thisStruct.Fields)
+        {
+            if (field.Value is StructSymbol structSymbol)
+                VerifyStruct(structSymbol, visitStates, position);
+        }
+
+        visitStates[thisStruct] = VisitState.Visited;
+    }
+
+
+    Stmt ResolveStmt(Stmt stmt)
+    {
+        if (!stmt.TopLevelAllowed && Scopes.AtGlobalLevel)
+            throw new Error($"Cannot use statement '{stmt.GetType().Name}' at the top level");
+
+        if (stmt is FunctionStmt functionStmt)
+        {
+            if (!Scopes.AtGlobalLevel)
+                throw new Error($"Can only declare functions at the global scope");
+
+            var symbol = BoundFunctions[functionStmt.Name];
+
+            Scopes.BeginScope();
+
+            foreach (var parameter in symbol.Parameters)
+            {
+                var local = Scopes.Declare(parameter.Name, parameter.Symbol, false, stmt);
+                Scopes.SaveLocal(parameter, local);
+            }
+
+            var semantics = new Semantics()
+            {
+                BoundFunctions = BoundFunctions,
+                ExternFunctions = ExternFunctions,
+                ReturnType = symbol.ReturnSymbol
+            };
+
+            var body = semantics.ResolveStmts(functionStmt.Body);
+
+            if (!symbol.ReturnSymbol.Compare(Symbols.Void) &&
+                (body.Count == 0 ||
+                body[^1] is not ReturnStmt functionReturn ||
+                functionReturn.Expr is null))
+                throw new Error($"'{functionStmt.Name}' must have a final return value");
+
+            Scopes.EndScope();
+
+            return new BoundFunctionStmt(
+                functionStmt.Name,
+                symbol.ReturnSymbol,
+                symbol.Parameters,
+                body,
+            stmt.Position);
+        }
+
+        if (stmt is ReturnStmt returnStmt)
+        {
+            if (returnStmt.Expr is null)
+            {
+                if (ReturnType.Compare(Symbols.Void))
+                    return returnStmt;
+                throw new Error($"Return must return a value in a non-void function", returnStmt);
+            }
+
+            var resolved = ResolveExpr(returnStmt.Expr);
+            resolved.Symbol.RejectVoid(returnStmt);
+            if (!resolved.Symbol.Compare(ReturnType))
+                throw new Error($"Cannot return '{resolved.Symbol}' from a function with a return type '{ReturnType}'", returnStmt);
+
+            return new ReturnStmt(resolved.Expr, returnStmt.Position);
+        }
+
+        if (stmt is VarStmt varStmt)
+        {
+            if (BoundFunctions.ContainsKey(varStmt.Name))
+                throw new Error($"'{varStmt.Name}' is an existing function", varStmt);
+
+            var symbol = ResolveSymbol(varStmt.Symbol);
+            symbol.RejectVoid(varStmt.Symbol);
+
+            var local = Scopes.Declare(varStmt.Name, symbol, varStmt.IsConst, varStmt);
+
+            var resolved = ResolveExpr(varStmt.Expr);
+            Scopes.Assign(varStmt.Name, resolved.Symbol, true, varStmt);
+
+            var bound = new BoundVarStmt(
+                varStmt.Name,
+                symbol,
+                resolved.Expr,
+                varStmt.Position
+            );
+
+            Scopes.SaveLocal(bound, local);
+
+            return bound;
+        }
+
+        if (stmt is BareStmt bareStmt)
+        {
+            var expr = ResolveExpr(bareStmt.Expr).Expr;
+            return new BareStmt(expr);
+        }
+
+        if (stmt is ExternStmt)
+        {
+            if (!Scopes.AtGlobalLevel)
+                throw new Error($"Can only declare functions at the global scope");
+            return stmt;
+        }
+
+        if (stmt is IfStmt ifStmt)
+        {
+            List<IfBranch> newBranches = [];
+
+            foreach (var branch in ifStmt.IfBranches)
+            {
+                newBranches.Add(ResolveIfBranch(branch));
+            }
+
+            List<Stmt>? elseBody = null;
+
+            if (ifStmt.ElseBody is not null)
+            {
+                Scopes.BeginScope();
+                elseBody = ResolveStmts(ifStmt.ElseBody);
+                Scopes.EndScope();
+            }
+
+            return new IfStmt(newBranches, elseBody, ifStmt.Position);
+        }
+
+        if (stmt is WhileStmt whileStmt)
+        {
+            var branch = ResolveIfBranch(whileStmt.IfBranch, true);
+            return new WhileStmt(branch, whileStmt.Position);
+        }
+
+        if (stmt is BreakStmt)
+        {
+            if (loopDepth < 1)
+                throw new Error($"Cannot use break outside a loop", stmt);
+            return stmt;
+        }
+
+        if (stmt is ContinueStmt)
+        {
+            if (loopDepth < 1)
+                throw new Error($"Cannot use continue outside a loop", stmt);
+            return stmt;
+        }
+
+        if (stmt is ForStmt forStmt)
+        {
+            Scopes.BeginScope();
+
+            var initializer = (BoundVarStmt)ResolveStmt(forStmt.Initializer);
+
+            var condition = ResolveExpr(forStmt.Condition);
+            condition.Symbol.RejectIfNotSymbol(Symbols.Bool, forStmt.Condition);
+
+            var increment = ResolveExpr(forStmt.Increment);
+
+            loopDepth++;
+
+            var body = ResolveStmts(forStmt.Body);
+
+            loopDepth--;
+
+            Scopes.EndScope();
+
+            return new BoundForStmt(
+                initializer,
+                condition.Expr,
+                increment.Expr,
+                body,
+                forStmt.Position
+            );
+        }
+
+        if (stmt is StructStmt)
+        {
+            if (!Scopes.AtGlobalLevel)
+                throw new Error($"Can only declare structs at the global scope");
+            return stmt;
+        }
+
+        throw new UnreachableException($"Invalid Statement: '{stmt.GetType().Name}'");
+    }
+
+    IfBranch ResolveIfBranch(IfBranch branch, bool isLoop = false)
+    {
+        var resolved = ResolveExpr(branch.Expr);
+        resolved.Symbol.RejectIfNotSymbol(Symbols.Bool, branch);
+        Scopes.BeginScope();
+        if (isLoop)
+            loopDepth++;
+        var body = ResolveStmts(branch.Body);
+        if (isLoop)
+            loopDepth--;
+        Scopes.EndScope();
+        return new(resolved.Expr, body, branch.Position);
+    }
+
+    Resolved ResolveExpr(Expr expr)
+    {
+        switch (expr)
+        {
+            case IntExpr intExpr:
+                {
+                    var symbol = ResolveSymbol(intExpr.Symbol);
+                    if (symbol is not NumericSymbol numericSymbol || numericSymbol.IsFloat)
+                        throw new Error($"'{intExpr.Symbol}' is not a valid integer type");
+                    return new(new BoundIntExpr(intExpr.Value, symbol, intExpr.Position), symbol);
+                }
+
+            case FloatExpr floatExpr:
+                {
+                    var symbol = ResolveSymbol(floatExpr.Symbol);
+                    if (symbol is not NumericSymbol numericSymbol || !numericSymbol.IsFloat)
+                        throw new Error($"'{floatExpr.Symbol}' is not a valid floating point type");
+                    return new(new BoundFloatExpr(floatExpr.Value, symbol, floatExpr.Position), symbol);
+                }
+
+            case StringExpr stringExpr:
+                {
+                    return new(stringExpr, Symbols.CharPointer);
+                }
+
+            case BoolExpr boolExpr:
+                {
+                    return new(boolExpr, Symbols.Bool);
+                }
+
+            case CharExpr charExpr:
+                {
+                    var value = (byte)charExpr.Value;
+                    return new(new BoundIntExpr(value, Symbols.Uint8, charExpr.Position), Symbols.Uint8);
+                }
+
+            case NullExpr:
+                return new(expr, Symbols.Null);
+
+            case NameExpr nameExpr:
+                {
+                    if (BoundFunctions.TryGetValue(nameExpr.Name, out var symbol))
+                        return new(nameExpr, symbol);
+                    if (ExternFunctions.TryGetValue(nameExpr.Name, out var externSymbol))
+                        return new(nameExpr, externSymbol);
+                    var local = Scopes.Resolve(nameExpr.Name, nameExpr.Position);
+                    Scopes.SaveLocal(nameExpr, local);
+                    return new(nameExpr, local.Symbol);
+                }
+
+            case AssignExpr assignExpr:
+                {
+                    var local = Scopes.Resolve(assignExpr.Target, assignExpr.Position);
+                    var resolved = ResolveExpr(assignExpr.Expr);
+                    Scopes.Assign(assignExpr.Target, resolved.Symbol, false, assignExpr);
+                    var newExpr = assignExpr with
+                    {
+                        Expr = resolved.Expr
+                    };
+                    Scopes.SaveLocal(newExpr, local);
+                    return new(newExpr, local.Symbol);
+                }
+
+            case BinaryExpr binaryExpr:
+                {
+                    var left = ResolveExpr(binaryExpr.Left);
+                    var right = ResolveExpr(binaryExpr.Right);
+
+                    var newExpr = new BoundBinaryExpr(
+                        left.Expr,
+                        right.Expr,
+                        left.Symbol,
+                        right.Symbol,
+                        binaryExpr.Op,
+                        binaryExpr.Position
+                    );
+
+                    if (binaryExpr.Op is TokenType.IsEqual or TokenType.NotEqual)
+                    {
+                        if (left.Symbol.CrossCompare<PointerSymbol, NullSymbol>(right.Symbol))
+                            return new(newExpr, Symbols.Bool);
+
+                        if (left.Symbol.CrossCompare<FunctionSymbol, NullSymbol>(right.Symbol))
+                            return new(newExpr, Symbols.Bool);
+
+                    }
+
+                    if (binaryExpr.Op is TokenType.Add or TokenType.Sub &&
+                        left.Symbol is PointerSymbol pointerSymbol &&
+                        right.Symbol is NumericSymbol numericSymbol)
+                    {
+                        if (pointerSymbol.Compare(Symbols.VoidPointer))
+                            throw new Error($"Cannot peform pointer arithmetic on 'void*'", binaryExpr);
+                        numericSymbol.RejectIfNotSymbol(Symbols.Int64, binaryExpr);
+                        return new(newExpr, pointerSymbol);
+                    }
+
+                    if (!left.Symbol.Compare(right.Symbol))
+                        throw new Error($"Binary types must match, '{left.Symbol}' and '{right.Symbol}' dont", binaryExpr);
+
+                    left.Symbol.RejectVoid(binaryExpr);
+
+                    if (binaryExpr.Op is TokenType.And or TokenType.Or)
+                    {
+                        left.Symbol.RejectIfNotSymbol(Symbols.Bool, binaryExpr);
+                        return new(newExpr, Symbols.Bool);
+                    }
+
+                    if (binaryExpr.Op is
+                        TokenType.IsEqual or
+                        TokenType.NotEqual)
+                    {
+                        return new(newExpr, Symbols.Bool);
+                    }
+
+                    if (binaryExpr.Op is
+                        TokenType.Less or
+                        TokenType.Greater or
+                        TokenType.LessEq or
+                        TokenType.GreaterEq)
+                    {
+                        if (left.Symbol is not NumericSymbol)
+                            throw new Error($"'{left.Symbol}' cannot participate in relational operations", binaryExpr);
+                        return new(newExpr, Symbols.Bool);
+                    }
+
+                    if (binaryExpr.Op is
+                        TokenType.BitwiseAnd or
+                        TokenType.BitwiseOr or
+                        TokenType.BitwiseXor or
+                        TokenType.BitwiseLeftShift or
+                        TokenType.BitwiseRightShift)
+                    {
+                        if (left.Symbol is not NumericSymbol bitLeftNumeric || bitLeftNumeric.IsFloat)
+                            throw new Error($"'{left.Symbol}' cannot participate in bitwise operations", binaryExpr);
+                        return new(newExpr, left.Symbol);
+                    }
+
+                    if (binaryExpr.Op is TokenType.Sub && left.Symbol is PointerSymbol)
+                        return new(newExpr, Symbols.Int64);
+
+                    if (left.Symbol is not NumericSymbol)
+                        throw new Error($"'{left.Symbol}' cannot participate in arithmetic", binaryExpr);
+
+                    return new(newExpr, left.Symbol);
+                }
+
+            case UnaryExpr unaryExpr:
+                {
+                    var right = ResolveExpr(unaryExpr.Right);
+
+                    var newExpr = new BoundUnaryExpr(
+                        right.Expr,
+                        unaryExpr.Op,
+                        right.Symbol,
+                        unaryExpr.Position
+                    );
+
+                    if (unaryExpr.Op is TokenType.Sub)
+                    {
+                        if (right.Symbol is not NumericSymbol numericSymbol)
+                            throw new Error($"'{right.Symbol}' cannot be negated", unaryExpr);
+
+                        if (!numericSymbol.IsSigned)
+                            throw new Error($"Cannot negate an unsigned integer: '{right.Symbol}'", unaryExpr);
+
+                        return new(newExpr, numericSymbol);
+                    }
+                    else if (unaryExpr.Op is TokenType.BitwiseNot)
+                    {
+                        if (right.Symbol is not NumericSymbol numericSymbol || numericSymbol.IsFloat)
+                            throw new Error($"'{right.Symbol}' cannot be bitwise notted", unaryExpr);
+                        return new(newExpr, numericSymbol);
+                    }
+                    else if (unaryExpr.Op is TokenType.Bang)
+                    {
+                        right.Symbol.RejectIfNotSymbol(Symbols.Bool, unaryExpr);
+                        return new(newExpr, right.Symbol);
+                    }
+
+                    throw new NotImplementedException(unaryExpr.Op.ToString());
+                }
+
+            case CastExpr castExpr:
+                {
+                    var source = ResolveExpr(castExpr.Source);
+                    var target = ResolveSymbol(castExpr.Target);
+
+                    var newExpr = new BoundCastExpr(
+                        source.Expr,
+                        source.Symbol,
+                        target,
+                        castExpr.Position
+                    );
+
+                    if ((source.Symbol is PointerSymbol && target.Compare(Symbols.Uint64)) ||
+                        (source.Symbol.Compare(Symbols.Uint64) && target is PointerSymbol))
+                        return new(newExpr, target);
+
+                    if (source.Symbol is NumericSymbol && target is NumericSymbol)
+                        return new(newExpr, target);
+
+                    throw new Error($"Cannot cast '{source.Symbol}' to '{target}'", castExpr);
+                }
+
+            case BitcastExpr bitcastExpr:
+                {
+                    var source = ResolveExpr(bitcastExpr.Source);
+                    var target = ResolveSymbol(bitcastExpr.Target);
+
+                    if (source.Symbol is PointerSymbol && target is PointerSymbol)
+                        return new(source.Expr, target);
+
+                    var newExpr = new BoundBitcastExpr(
+                        source.Expr,
+                        source.Symbol,
+                        target,
+                        bitcastExpr.Position
+                    );
+
+                    if (source.Symbol is NumericSymbol left && target is NumericSymbol right)
+                    {
+                        if (left.Bits != right.Bits)
+                            throw new Error($"Bitcast requires types to have matching widths, '{source.Symbol}' and '{target}' dont", bitcastExpr);
+                        return new(newExpr, target);
+                    }
+
+                    throw new Error($"Cannot bitcast '{source.Symbol}' to '{target}'", bitcastExpr);
+                }
+
+            case CallExpr callExpr:
+                {
+                    var target = ResolveExpr(callExpr.Target);
+
+                    if (target.Symbol is not FunctionSymbol symbol)
+                        throw new Error($"'{target.Symbol}' is not callable", callExpr.Position);
+
+                    var arguments = callExpr.Exprs
+                        .Select(ResolveExpr)
+                        .ToList();
+
+                    if (symbol.IsVariadic)
+                    {
+                        if (arguments.Count < symbol.Parameters.Count)
+                            throw new Error($"'{symbol}' expects atleast {symbol.Parameters.Count} argument(s), got {arguments.Count}", callExpr);
+                    }
+                    else
+                        if (arguments.Count != symbol.Parameters.Count)
+                            throw new Error($"'{symbol}' expects {symbol.Parameters.Count} argument(s), got {arguments.Count}", callExpr);
+
+
+                    for (int i = 0; i < symbol.Parameters.Count; i++)
+                    {
+                        var argument = arguments[i];
+                        var parameter = symbol.Parameters[i];
+                        if (!parameter.Symbol.CanBeAssignedBy(argument.Symbol))
+                            throw new Error($"Argument {i} that is '{argument.Symbol}', can not be converted to '{parameter.Symbol}' of parameter '{parameter.Name}'", argument.Expr.Position);
+                    }
+
+                    var newExpr = new BoundCallExpr(
+                        target.Expr,
+                        arguments
+                            .Select(arg => arg.Expr)
+                            .ToList(),
+                        symbol
+                    );
+
+                    return new(newExpr, symbol.ReturnSymbol);
+                }
+
+            case AddressOfExpr addressOfExpr:
+                {
+                    if (addressOfExpr.Target is NameExpr nameExpr)
+                    {
+                        var local = Scopes.Resolve(nameExpr.Name, nameExpr);
+                        if (local.IsConst)
+                            throw new Error($"Cannot address const '{nameExpr.Name}'");
+                        var pointer = new PointerSymbol(local.Symbol);
+                        Scopes.SaveLocal(nameExpr, local);
+                        return new(addressOfExpr, pointer);
+                    }
+                    else if (addressOfExpr.Target is DerefExpr derefExpr)
+                    {
+                        var resolved = ResolveExpr(derefExpr);
+                        var pointer = new PointerSymbol(resolved.Symbol);
+                        return new(addressOfExpr with { Target = resolved.Expr }, pointer);
+                    }
+                    else if (addressOfExpr.Target is IndexExpr indexExpr)
+                    {
+                        var resolved = ResolveExpr(indexExpr);
+                        var pointer = new PointerSymbol(resolved.Symbol);
+                        return new(addressOfExpr with { Target = resolved.Expr }, pointer);
+                    }
+                    else if (addressOfExpr.Target is MemberExpr memberExpr)
+                    {
+                        var resolved = ResolveExpr(memberExpr);
+                        var pointer = new PointerSymbol(resolved.Symbol);
+                        return new(addressOfExpr with { Target = resolved.Expr }, pointer);
+                    }
+
+                    throw new Error($"'{addressOfExpr.Target.GetType().Name}' is not addressable", addressOfExpr);
+                }
+
+            case DerefExpr deferExpr:
+                {
+                    var resolved = ResolveExpr(deferExpr.Expr);
+                    if (resolved.Symbol is not PointerSymbol pointerSymbol
+                        || pointerSymbol.Compare(Symbols.VoidPointer))
+                        throw new Error($"Cannot deference '{resolved.Symbol}'");
+                    return new(
+                        new BoundDerefExpr(resolved.Expr, pointerSymbol.InnerSymbol, deferExpr.Position),
+                        pointerSymbol.InnerSymbol
+                    );
+                }
+
+            case DerefAssignExpr derefAssignExpr:
+                {
+                    var resolved = ResolveExpr(derefAssignExpr.DerefExpr);
+                    var value = ResolveExpr(derefAssignExpr.Expr);
+                    if (!resolved.Symbol.CanBeAssignedBy(value.Symbol))
+                        throw new Error($"Cannot deference assign '{value.Symbol}' to '{resolved.Symbol}'", derefAssignExpr);
+                    var newExpr = new BoundDerefAssignExpr((BoundDerefExpr)resolved.Expr, value.Expr);
+                    return new(newExpr, resolved.Symbol);
+                }
+
+            case IndexExpr indexExpr:
+                {
+                    var derefExpr = ResolveIndexExpr(indexExpr);
+                    var resolved = ResolveExpr(derefExpr);
+                    return new(resolved.Expr, resolved.Symbol);
+                }
+
+            case SizeOfExpr sizeOfExpr:
+                {
+                    var symbol = ResolveSymbol(sizeOfExpr.AstSymbol);
+                    if (symbol.Compare(Symbols.Void))
+                        throw new Error($"Cannot get the size of 'void'", sizeOfExpr);
+                    return new(new BoundSizeOfExpr(symbol, sizeOfExpr.Position), Symbols.Uint64);
+                }
+
+            case IndexAssignExpr indexAssignExpr:
+                {
+                    var derefExpr = ResolveIndexExpr(indexAssignExpr.IndexExpr);
+                    var derefAssignExpr = new DerefAssignExpr(derefExpr, indexAssignExpr.Value);
+                    var resolved = ResolveExpr(derefAssignExpr);
+                    return new(resolved.Expr, resolved.Symbol);
+                }
+
+            case ConstructorExpr constructorExpr:
+                {
+                    if (!Symbols.Registery.TryGetValue(constructorExpr.Name, out var symbol))
+                        throw new Error($"'{constructorExpr.Name}' does not exist", constructorExpr);
+
+                    if (symbol is not StructSymbol structSymbol)
+                        throw new Error($"'{constructorExpr.Name}' is not constructable", constructorExpr);
+
+                    var fields = structSymbol.Fields;
+
+                    var arguments = constructorExpr.Arguments
+                        .Select(ResolveExpr)
+                        .ToList();
+
+                    if (arguments.Count != fields.Count)
+                        throw new Error($"'{symbol}' expects {fields.Count} argument(s), got {arguments.Count}", constructorExpr);
+
+                    for (int i = 0; i < arguments.Count; i++)
+                    {
+                        var argument = arguments[i];
+                        var field = fields.ElementAt(i);
+                        if (!field.Value.CanBeAssignedBy(argument.Symbol))
+                            throw new Error($"Argument {i} that is '{argument.Symbol}', can not be converted to '{field.Value}' of parameter '{field.Key}'", argument.Expr.Position);
+                    }
+
+                    var newExpr = new BoundConstructorExpr(
+                        structSymbol,
+                        arguments
+                            .Select(arg => arg.Expr)
+                            .ToList(),
+                        constructorExpr.Position
+                    );
+
+                    return new(newExpr, structSymbol);
+                }
+
+            case MemberExpr memberExpr:
+                {
+                    var target = ResolveExpr(memberExpr.Target);
+                    if (target.Symbol is not StructSymbol structSymbol)
+                        throw new Error($"Cannot member access '{target.Symbol}'", memberExpr);
+                    if (!structSymbol.Fields.TryGetValue(memberExpr.Member, out var symbol))
+                        throw new Error($"'{target.Symbol}' does not contain member '{memberExpr.Member}'", memberExpr);
+                    int index = structSymbol.Fields.Keys.ToList().IndexOf(memberExpr.Member);
+                    return new(new BoundMemberExpr(target.Expr, structSymbol, index), symbol);
+                }
+
+            case MemberAssignExpr memberAssignExpr:
+                {
+                    var resolved = ResolveExpr(memberAssignExpr.MemberExpr);
+                    var value = ResolveExpr(memberAssignExpr.Value);
+                    if (!resolved.Symbol.CanBeAssignedBy(value.Symbol))
+                        throw new Error($"Cannot member assign '{value.Symbol}' to '{resolved.Symbol}'");
+                    return new(new BoundMemberAssignExpr((BoundMemberExpr)resolved.Expr, value.Expr), resolved.Symbol);
+                }
+
+            case VaStartExpr vaStartExpr:
+                return new(vaStartExpr, Symbols.VaList);
+
+            case VaArgExpr vaArgExpr:
+                {
+                    var resolved = ResolveExpr(vaArgExpr.Expr);
+                    resolved.Symbol.RejectIfNotSymbol(Symbols.VaList, vaArgExpr);
+                    var symbol = ResolveSymbol(vaArgExpr.Symbol);
+                    return new(new BoundVaArgExpr(resolved.Expr, symbol, vaArgExpr.Position), symbol);
+                }
+
+            case VaEndExpr vaEndExpr:
+                {
+                    var resolved = ResolveExpr(vaEndExpr.Expr);
+                    resolved.Symbol.RejectIfNotSymbol(Symbols.VaList, vaEndExpr);
+                    return new(vaEndExpr with { Expr = resolved.Expr }, Symbols.Void);
+                }
+
+            case EraseExpr eraseExpr:
+                {
+                    var resolved = ResolveExpr(eraseExpr.Expr);
+                    resolved.Symbol.RejectVoid(eraseExpr.Position);
+                    return new(new BoundEraseExpr(resolved, eraseExpr.Position), Symbols.VoidPointer);
+                }
+        }
+
+        throw new NotImplementedException(expr.GetType().Name);
+    }
+
+    public Symbol ResolveSymbol(AstSymbol astSymbol)
+    {
+        if (astSymbol is AstNameSymbol astNameSymbol)
+        {
+            if (!Symbols.Registery.TryGetValue(astNameSymbol.Name, out var symbol))
+                throw new Error($"'{astNameSymbol.Name}' is not a valid type", astSymbol);
+            return symbol;
+        }
+
+        if (astSymbol is AstFunctionSymbol astFunctionSymbol)
+        {
+            var returnSymbol = ResolveSymbol(astFunctionSymbol.ReturnSymbol);
+            List<BoundParameter> boundParameters = [];
+
+            for (int i = 0; i < astFunctionSymbol.Parameters.Count; i++)
+            {
+                var parameter = astFunctionSymbol.Parameters[i];
+                var symbol = ResolveSymbol(parameter);
+                symbol.RejectVoid(astFunctionSymbol);
+                string name = $"p{i}";
+                boundParameters.Add(new(name, symbol));
+            }
+
+            return new FunctionSymbol(returnSymbol, boundParameters, IsVariadic: astFunctionSymbol.IsVariadic);
+        }
+
+        if (astSymbol is AstPointerSymbol astPointerSymbol)
+            return new PointerSymbol(ResolveSymbol(astPointerSymbol.Inner));
+
+        throw new UnreachableException($"Invalid Type: '{astSymbol.GetType().Name}'");
+    }
+
+    public void VerfiyMain()
+    {
+        if (!BoundFunctions.TryGetValue("main", out var symbol))
+            throw new Error("No main function found");
+
+        if (!symbol.ReturnSymbol.Compare(Symbols.Int32))
+            throw new Error($"Function 'main' must return 'int32', not '{symbol.ReturnSymbol}'");
+
+        if (symbol.Parameters.Count > 0)
+            throw new Error("Function 'main' must have no parameters");
+    }
+
+    void VerfiyName(string name, IPosition position)
+    {
+        if (BoundFunctions.ContainsKey(name) || ExternFunctions.ContainsKey(name))
+            throw new Error($"'{name}' is a existing function", position);
+    }
+
+    DerefExpr ResolveIndexExpr(IndexExpr indexExpr)
+    {
+        var target = ResolveExpr(indexExpr.Target);
+        if (target.Symbol is not PointerSymbol pointerSymbol ||
+            pointerSymbol.Compare(Symbols.VoidPointer))
+            throw new Error($"Cannot index '{target.Symbol}'", indexExpr);
+
+        var index = ResolveExpr(indexExpr.Index);
+        if (index.Symbol is not NumericSymbol numericSymbol ||
+            !numericSymbol.Compare(Symbols.Int64))
+            throw new Error($"Cannot index '{target.Symbol}' with '{index.Symbol}'", indexExpr);
+
+        var binary = new BinaryExpr(
+            indexExpr.Target,
+            indexExpr.Index,
+            TokenType.Add,
+            indexExpr.Position
+        );
+
+        return new DerefExpr(binary, indexExpr.Position);
+    }
+}
