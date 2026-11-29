@@ -69,6 +69,9 @@ class Parser
         if (Check(TokenType.Struct))
             return ParseStruct();
 
+        if (Check(TokenType.Import))
+            return ParseImport();
+
         return ParseBare();
     }
 
@@ -239,6 +242,14 @@ class Parser
         Expect(TokenType.RightBrace);
 
         return new(name, fields, pos);
+    }
+
+    ImportStmt ParseImport()
+    {
+        var pos = PosNext();
+        var path = Expect(TokenType.String);
+        Expect(TokenType.Semicolon);
+        return new(path, pos);
     }
 
     IfBranch ParseBranch()
@@ -641,7 +652,16 @@ class Parser
 
     Expr ParseUnary()
     {
-        if (Check(TokenType.Sub, TokenType.Bang, TokenType.BitwiseNot, TokenType.BitwiseAnd, TokenType.Mul))
+        if (Check(TokenType.Less))
+        {
+            var pos = PosNext();
+            var symbol = ParseSymbol();
+            Expect(TokenType.Greater);
+            Expr right = ParseUnary();
+            return new UneraseExpr(right, symbol, pos);
+        }
+
+        if (Check(TokenType.Sub, TokenType.Bang, TokenType.BitwiseNot, TokenType.BitwiseAnd, TokenType.Mul, TokenType.At))
         {
             Token op = Current();
 
@@ -654,6 +674,9 @@ class Parser
 
             if (op.TokenType is TokenType.Mul)
                 return new DerefExpr(right, op.Position);
+
+            if (op.TokenType is TokenType.At)
+                return new EraseExpr(right, op.Position);
 
             return new UnaryExpr(right, op.TokenType, op.Position);
         }
@@ -701,15 +724,25 @@ class Parser
     {
         Expr left = ParseFactor();
 
-        while (Check(TokenType.BitwiseLeftShift, TokenType.BitwiseRightShift))
+        while (true)
         {
+            TokenType targetType = TokenType.Eof;
+
+            if (Check(TokenType.Less) && PeekNotAtEnd() && Peek().TokenType == TokenType.Less)
+                targetType = TokenType.BitwiseLeftShift;
+            else if (Check(TokenType.Greater) && PeekNotAtEnd() && Peek().TokenType == TokenType.Greater)
+                targetType = TokenType.BitwiseRightShift;
+            else
+                break;
+
             Token op = Current();
 
+            Next();
             Next();
 
             Expr right = ParseFactor();
 
-            left = new BinaryExpr(left, right, op.TokenType, op.Position);
+            left = new BinaryExpr(left, right, targetType, op.Position);
         }
 
         return left;

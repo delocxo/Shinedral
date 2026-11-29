@@ -119,6 +119,9 @@ class IrGeneration
 
             GenerateStmts(functionStmt.Body);
 
+            if (functionStmt.ReturnSymbol.Compare(Symbols.Void))
+                ir.ReturnVoid();
+
             isInsideFunction = false;
 
             ir.EndFunction();

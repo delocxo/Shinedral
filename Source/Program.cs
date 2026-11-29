@@ -1,7 +1,3 @@
-string program = """
-
-""";
-
 Symbols.Register(
     Symbols.Int8,
     Symbols.Int16,
@@ -20,11 +16,19 @@ Symbols.Register(
 
 try
 {
-    var lexer = new Lexer(program, "main.shine");
+    if (args.Length < 1)
+        throw new Error("Usage: shinedral <file.shn>");
+
+    var path = args[0];
+    if (!File.Exists(path))
+        throw new Error($"'{path}' does not exist");
+
+    var lexer = new Lexer(File.ReadAllText(path), Path.GetFullPath(path));
     var tokens = lexer.Lex();
 
     var parser = new Parser(tokens);
     var ast = parser.Parse();
+    ast = Semantics.ResolveImports(ast, new() { { path, false } }, path);
 
     var semantics = new Semantics();
     var resolved = semantics.ResolveStmts(ast, true);

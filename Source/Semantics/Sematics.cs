@@ -188,7 +188,7 @@ class Semantics
 
             var resolved = ResolveExpr(returnStmt.Expr);
             resolved.Symbol.RejectVoid(returnStmt);
-            if (!resolved.Symbol.Compare(ReturnType))
+            if (!ReturnType.CanBeAssignedBy(resolved.Symbol))
                 throw new Error($"Cannot return '{resolved.Symbol}' from a function with a return type '{ReturnType}'", returnStmt);
 
             return new ReturnStmt(resolved.Expr, returnStmt.Position);
@@ -305,6 +305,13 @@ class Semantics
         {
             if (!Scopes.AtGlobalLevel)
                 throw new Error($"Can only declare structs at the global scope");
+            return stmt;
+        }
+
+        if (stmt is ImportStmt)
+        {
+            if (!Scopes.AtGlobalLevel)
+                throw new Error($"Cannot import at the local level");
             return stmt;
         }
 
@@ -810,6 +817,9 @@ class Semantics
 
         if (symbol.Parameters.Count > 0)
             throw new Error("Function 'main' must have no parameters");
+
+        if (symbol.IsVariadic)
+            throw new Error("Function 'main' cannot be variadic");
     }
 
     void VerfiyName(string name, IPosition position)
@@ -838,5 +848,51 @@ class Semantics
         );
 
         return new DerefExpr(binary, indexExpr.Position);
+    }
+
+    public static List<Stmt> ResolveImports(List<Stmt> stmts, Dictionary<string, bool> resolving, string sourcePath)
+    {
+        var newStmts = new List<Stmt>();
+
+        foreach (Stmt stmt in stmts)
+        {
+            if (stmt is ImportStmt importStmt)
+            {
+                string path = Path.GetFullPath(sourcePath);
+
+                var dirName = Path.GetDirectoryName(path);
+                if (dirName is null)
+                    throw new Error($"Failed to import '{importStmt.Path}'");
+
+                string fullPath = Path.GetFullPath(importStmt.Path, dirName);
+
+                if (!File.Exists(fullPath))
+                    throw new Error($"Path '{importStmt.Path}' does not exist", importStmt);
+
+                if (resolving.TryGetValue(fullPath, out var done))
+                {
+                    if (!done)
+                        throw new Error($"Circular import detect: '{fullPath}'", importStmt);
+                    continue;
+                }
+
+                resolving[fullPath] = false;
+
+                var lexer = new Lexer(File.ReadAllText(fullPath), fullPath);
+                var tokens = lexer.Lex();
+
+                var parser = new Parser(tokens);
+                var ast = parser.Parse();
+
+                var resolvedImportAst = ResolveImports(ast, resolving, fullPath);
+                newStmts.AddRange(resolvedImportAst);
+
+                resolving[fullPath] = true;
+            }
+
+            newStmts.Add(stmt);
+        }
+
+        return newStmts;
     }
 }

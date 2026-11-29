@@ -34,7 +34,8 @@ class Lexer
         { "va_arg", TokenType.VaArg },
         { "va_end", TokenType.VaEnd },
         { "erase", TokenType.Erase },
-        { "unerase", TokenType.Unerase }
+        { "unerase", TokenType.Unerase },
+        { "import", TokenType.Import }
     };
 
     static Dictionary<string, TokenType> s_symbols = new Dictionary<string, TokenType>()
@@ -65,8 +66,8 @@ class Lexer
             { ".", TokenType.Period },
             { "#", TokenType.Hash },
             { "~", TokenType.BitwiseNot },
-            { "<<", TokenType.BitwiseLeftShift },
-            { ">>", TokenType.BitwiseRightShift },
+            // { "<<", TokenType.BitwiseLeftShift },
+            // { ">>", TokenType.BitwiseRightShift },
             { "&", TokenType.BitwiseAnd },
             { "^", TokenType.BitwiseXor },
             { "|", TokenType.BitwiseOr },

@@ -250,6 +250,8 @@ class IrBuilder
     {
         _functionBuffer.Insert(_entryAllocationIndex, _entryAllocations.ToString());
         _entryAllocations.Clear();
+        if (_indentLevel != 0)
+            _indentLevel--;
         Emit("}");
     }
 

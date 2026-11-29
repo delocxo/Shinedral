@@ -1,0 +1,83 @@
+import "memory.shn";
+
+struct Array {
+    data: void*;
+    count: u64;
+    capacity: u64;
+    elementSize: u64;
+}
+
+function arrayCreate(elementSize: u64) -> Array* {
+    const defaultCapacity: u64 = 2u64;
+
+    var array: Array* = bitcast(malloc(sizeof(Array)), Array*);
+    if (array == null)
+    {
+        return null;
+    }
+
+    (*array).elementSize = elementSize;
+    (*array).count = 0u64;
+    (*array).capacity = defaultCapacity;
+
+    var data: void* = malloc(elementSize * defaultCapacity);
+    if (data == null)
+    {
+        free(bitcast(array, void*));
+        return null;
+    }
+
+    (*array).data = data;
+
+    return array;
+}
+
+function arrayAdd(array: Array*, element: void*) -> bool {
+    if (!arrayEnsureSize(array))
+    {
+        return false;
+    }
+    var destAddress: void* = arrayGetDestAddress(array, (*array).count);
+    memcpy(destAddress, element, (*array).elementSize);
+    (*array).count = (*array).count + 1u64;
+    return true;
+}
+
+function arrayGet(array: Array*, index: u64) -> void* {
+    if (index >= (*array).count)
+    {
+        return null;
+    }
+    var destAddress: void* = arrayGetDestAddress(array, index);
+    return destAddress;
+}
+
+function arrayGetDestAddress(array: Array*, offset: u64) -> void* {
+    var byteBuffer: u8* = bitcast((*array).data, u8*);
+    var byteOffset: i64 = cast(offset * (*array).elementSize, i64);
+    var destAddress: void* = bitcast(byteBuffer + byteOffset, void*);
+    return destAddress;
+}
+
+function arrayEnsureSize(array: Array*) -> bool {
+    if ((*array).count >= (*array).capacity)
+    {
+        var newCapacity: u64 = (*array).capacity * 2u64;
+        
+        var data: void* = realloc((*array).data, newCapacity * (*array).elementSize);
+        if (data == null)
+        {
+            return false;
+        }
+
+        (*array).capacity = newCapacity;
+
+        (*array).data = data;
+    }
+    return true;
+}
+
+function arrayDestroy(array: Array*) -> void {
+    free((*array).data);
+    free(bitcast(array, void*));
+}

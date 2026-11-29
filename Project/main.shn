@@ -1,0 +1,13 @@
+import "array.shn";
+import "io.shn";
+
+function main() -> i32 {
+    var array: Array* = arrayCreate(sizeof(i32));
+    arrayAdd(array, @100i32);
+    for (var i: u64 = 0u64; i < (*array).count; i = i + 1u64)
+    {
+        printf("%d", <i32>arrayGet(array, i));
+    }
+    arrayDestroy(array);
+    return 0 i32;
+}

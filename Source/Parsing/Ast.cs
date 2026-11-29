@@ -85,3 +85,4 @@ record ContinueStmt(Position Position) : Stmt(false, Position);
 record ForStmt(VarStmt Initializer, Expr Condition, Expr Increment, List<Stmt> Body, Position Position) : Stmt(false, Position);
 record BoundForStmt(BoundVarStmt Initializer, Expr Condition, Expr Increment, List<Stmt> Body, Position Position) : Stmt(false, Position);
 record StructStmt(string Name, List<AstParameter> Fields, Position Position) : Stmt(true, Position);
+record ImportStmt(string Path, Position Position) : Stmt(true, Position);
