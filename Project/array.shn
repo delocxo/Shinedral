@@ -1,15 +1,32 @@
 import "memory.shn";
 
 struct Array {
-    data: void*;
-    count: u64;
-    capacity: u64;
-    elementSize: u64;
+    data: void* {
+        read: guarded,
+        write: guarded
+    }
+    count: u64 {
+        write: guarded
+    }
+    capacity: u64 {
+        write: guarded
+    }
+    elementSize: u64 {
+        write: guarded
+    }
     equals: function(void*, void*) -> bool;
 }
 
-function arrayCreate(elementSize: u64, equals: function(void*, void*) -> bool) -> Array* {
-    const defaultCapacity: u64 = 2u64;
+function arrayCreateWithCapacity(elementSize: u64, capacity: u64, equals: function(void*, void*) -> bool) 
+    write(Array.elementSize)
+    write(Array.data)
+    write(Array.count)
+    write(Array.capacity)
+    : arrayCreate -> Array* {
+    if (capacity < 2u64)
+    {
+        capacity = 2u64;
+    }
 
     var array: Array* = bitcast(malloc(sizeof(Array)), Array*);
     if (array == null)
@@ -19,10 +36,10 @@ function arrayCreate(elementSize: u64, equals: function(void*, void*) -> bool) -
 
     (*array).elementSize = elementSize;
     (*array).count = 0u64;
-    (*array).capacity = defaultCapacity;
+    (*array).capacity = capacity;
     (*array).equals = equals;
 
-    var data: void* = malloc(elementSize * defaultCapacity);
+    var data: void* = malloc(elementSize * capacity);
     if (data == null)
     {
         free(bitcast(array, void*));
@@ -34,7 +51,31 @@ function arrayCreate(elementSize: u64, equals: function(void*, void*) -> bool) -
     return array;
 }
 
-function arrayAdd(array: Array*, element: void*) -> bool {
+function arrayCreateDefaultCapacity(elementSize: u64, equals: function(void*, void*) -> bool) : arrayCreate -> Array* {
+    return arrayCreateWithCapacity(elementSize, 2u64, equals);
+}
+
+function arrayCreateFrom(other: Array*)
+    read(Array.data)
+    write(Array.count)
+    : arrayCreate -> Array*
+{
+    var newArray: Array* = arrayCreate((*other).elementSize, (*other).capacity, (*other).equals);
+    if (newArray == null)
+    {
+        return null;
+    }
+
+    memcpy((*newArray).data, (*other).data, (*other).capacity * (*other).elementSize);
+
+    (*newArray).count = (*other).count;
+
+    return newArray;
+}
+
+function arrayAdd(array: Array*, element: void*) 
+    write(Array.count)
+    -> bool {
     if (!arrayEnsureSize(array))
     {
         return false;
@@ -90,7 +131,9 @@ function arrayContains(array: Array*, element: void*) -> bool {
     return arrayIndexOf(array, element) != -1i64;
 }
 
-function arrayRemoveAt(array: Array*, index: u64) -> bool {
+function arrayRemoveAt(array: Array*, index: u64) 
+    write(Array.count)
+    -> bool {
     if (index >= (*array).count)
     {
         return false;
@@ -151,14 +194,49 @@ function arrayReverse(array: Array*) -> bool {
     return true;
 }
 
-function arrayGetDestAddress(array: Array*, offset: u64) -> void* {
+function arrayClear(array: Array*, callback: function(void*) -> void)
+    read(Array.data)
+    write(Array.data)
+    write(Array.capacity)
+    write(Array.count)
+    -> bool {
+    if (callback == null)
+    {
+        return false;
+    }
+
+    for (var i: u64 = 0u64; i < (*array).count; i = i + 1u64)
+    {
+        callback(arrayGet(array, i));
+    }
+    
+    var cleared: void* = realloc((*array).data, 2u64);
+    if (cleared == null)
+    {
+        return false;
+    }
+
+    (*array).data = cleared;
+    (*array).capacity = 2u64;
+    (*array).count = 0u64;
+
+    return true;
+}
+
+function arrayGetDestAddress(array: Array*, offset: u64)
+    read(Array.data)
+    -> void* {
     var byteBuffer: u8* = bitcast((*array).data, u8*);
     var byteOffset: i64 = cast(offset * (*array).elementSize, i64);
     var destAddress: void* = bitcast(byteBuffer + byteOffset, void*);
     return destAddress;
 }
 
-function arrayEnsureSize(array: Array*) -> bool {
+function arrayEnsureSize(array: Array*) 
+    read(Array.data)
+    write(Array.data)
+    write(Array.capacity)
+    -> bool {
     if ((*array).count >= (*array).capacity)
     {
         var newCapacity: u64 = (*array).capacity * 2u64;
@@ -176,7 +254,47 @@ function arrayEnsureSize(array: Array*) -> bool {
     return true;
 }
 
-function arrayDestroy(array: Array*) -> void {
+function arraySliceStart(array: Array*, start: u64) : arraySlice -> Array* {
+    if (start > (*array).count)
+    {
+        return null;
+    }
+    return arraySliceStartLength(array, start, (*array).count - start);
+}
+
+function arraySliceStartLength(array: Array*, start: u64, length: u64)
+    read(Array.data)
+    write(Array.count)
+    : arraySlice -> Array* {
+    if ((start > (*array).count) || 
+        (length > (*array).count - start))
+    {
+        return null;
+    }
+
+    var sliced: Array* = arrayCreate((*array).elementSize, length, (*array).equals);
+    if (sliced == null)
+    {
+        return null;
+    }
+
+    if (length == 0u64)
+    {
+        return sliced;
+    }
+
+    var source: void* = arrayGetDestAddress(array, start);
+    memcpy((*sliced).data, source, length * (*array).elementSize);
+    
+    (*sliced).count = length;
+
+    return sliced;
+}
+
+function arrayDestroy(array: Array*)
+    read(Array.data)
+    -> bool {
     free((*array).data);
     free(bitcast(array, void*));
+    return true;
 }

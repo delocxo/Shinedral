@@ -1,0 +1,24 @@
+// These are example. not finalized
+
+struct Example {
+    // raw pointer we dont want people modifying or viewing accidently
+    data: void* {
+        read: ecapsulate,
+        write: ecapsulate
+    }
+    // theres ecapsulate or public
+}
+
+// opt in function
+
+function readData(example: Example) 
+    read(Example.data) -> void*
+{
+    return example.data;
+}
+
+function writeData(example: Example) 
+    write(Example.data) -> void
+{
+    // write some data
+}

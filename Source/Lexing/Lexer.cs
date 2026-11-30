@@ -35,7 +35,9 @@ class Lexer
         { "va_end", TokenType.VaEnd },
         { "erase", TokenType.Erase },
         { "unerase", TokenType.Unerase },
-        { "import", TokenType.Import }
+        { "import", TokenType.Import },
+        { "public", TokenType.Public },
+        { "guarded", TokenType.Guarded }
     };
 
     static Dictionary<string, TokenType> s_symbols = new Dictionary<string, TokenType>()

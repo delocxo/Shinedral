@@ -146,6 +146,27 @@ class Parser
 
         string? overload = null;
 
+        List<FunctionFieldPermissionInfo> permissionInfos = [];
+
+        while (Check("read", "write"))
+        {
+            bool isReadAccess = Check("read");
+
+            Next();
+
+            Expect(TokenType.LeftParen);
+
+            string parent = ParseName();
+
+            Expect(TokenType.Period);
+
+            string field = ParseName();
+
+            Expect(TokenType.RightParen);
+
+            permissionInfos.Add(new(parent, field, isReadAccess));
+        }
+
         if (Match(TokenType.Colon))
             overload = Expect(TokenType.Identifier);
 
@@ -158,7 +179,16 @@ class Parser
         if (parseBody)
             body = ParseBody();
 
-        return new(name, returnSymbol, parameters, body, isVariadic, overload, pos);
+        return new(
+            name,
+            returnSymbol,
+            parameters,
+            body,
+            isVariadic,
+            overload,
+            permissionInfos,
+            pos
+        );
     }
 
     ReturnStmt ParseReturn()
@@ -258,6 +288,50 @@ class Parser
 
     StructStmt ParseStruct()
     {
+        FieldInfo ParseField()
+        {
+            var field = ParseParameter();
+
+            // name: type;
+            if (Match(TokenType.Semicolon))
+                return new(field, FieldAccess.Public, FieldAccess.Public);
+
+            FieldAccess readAccess = FieldAccess.Public;
+            FieldAccess writeAccess = FieldAccess.Public;
+
+            Expect(TokenType.LeftBrace);
+
+            if (MatchLexeme("read"))
+            {
+                Expect(TokenType.Colon);
+
+                readAccess = ParseFieldAccess();
+
+                if (Match(TokenType.Comma))
+                {
+                    Expect("write");
+
+                    Expect(TokenType.Colon);
+
+                    writeAccess = ParseFieldAccess();
+                }
+            }
+            else if (MatchLexeme("write"))
+            {
+                Expect(TokenType.Colon);
+
+                writeAccess = ParseFieldAccess();
+            }
+            else
+            {
+                throw new Error($"Invalid field mode '{CurrentLexeme()}'");
+            }
+
+            Expect(TokenType.RightBrace);
+
+            return new(field, readAccess, writeAccess);
+        }
+
         var pos = PosNext();
 
         string name = ParseName();
@@ -270,13 +344,11 @@ class Parser
         if (Match(TokenType.RightBrace))
             return new(name, [], pos);
 
-        List<AstParameter> fields = [ParseParameter()];
-        Expect(TokenType.Semicolon);
+        List<FieldInfo> fields = [ParseField()];
 
         while (Check(TokenType.Identifier))
         {
-            fields.Add(ParseParameter());
-            Expect(TokenType.Semicolon);
+            fields.Add(ParseField());
         }
 
         Expect(TokenType.RightBrace);
@@ -290,6 +362,17 @@ class Parser
         var path = Expect(TokenType.String);
         Expect(TokenType.Semicolon);
         return new(path, pos);
+    }
+
+    FieldAccess ParseFieldAccess()
+    {
+        if (Match(TokenType.Public))
+            return FieldAccess.Public;
+
+        else if (Match(TokenType.Guarded))
+            return FieldAccess.Gaurded;
+
+        throw new Error($"Invalid field access type '{CurrentType()}'", CurrentPos());
     }
 
     IfBranch ParseBranch()
@@ -445,6 +528,11 @@ class Parser
         return false;
     }
 
+    bool Check(params string[] lexemes)
+    {
+        return lexemes.Contains(CurrentLexeme());
+    }
+
     Token Current() => _tokens[_i];
     Token Peek() => _tokens[_i + 1];
     bool NotAtEnd() => !Check(TokenType.Eof);
@@ -489,6 +577,16 @@ class Parser
         return false;
     }
 
+    bool MatchLexeme(params string[] lexemes)
+    {
+        if (lexemes.Contains(CurrentLexeme()))
+        {
+            Next();
+            return true;
+        }
+        return false;
+    }
+
     string Expect(TokenType type)
     {
         if (Check(type))
@@ -498,6 +596,15 @@ class Parser
             return lexeme;
         }
         throw new Error($"Expected token '{type}', got '{CurrentType()}'", CurrentPos());
+    }
+
+    void Expect(string lexeme)
+    {
+        if (MatchLexeme(lexeme))
+        {
+            return;
+        }
+        throw new Error($"Expected lexeme '{lexeme}', got '{CurrentType()}'", CurrentPos());
     }
 
     Expr ParsePrimary()

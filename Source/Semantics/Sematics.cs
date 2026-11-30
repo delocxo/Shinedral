@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 
 enum VisitState
@@ -13,6 +15,9 @@ class Semantics
     public Dictionary<string, FunctionSymbol> BoundFunctions { get; set; } = [];
     public Dictionary<string, FunctionSymbol> ExternFunctions { get; set; } = [];
     public Dictionary<string, List<FunctionSymbol>> Overloads { get; set; } = [];
+    public Dictionary<StructSymbol, Dictionary<string, SemanticFieldInfo>> SemanticFieldInfo { get; set; } = [];
+    public Dictionary<StructSymbol, HashSet<string>> ReadPermissions = [];
+    public Dictionary<StructSymbol, HashSet<string>> WritePermissions = [];
     public Symbol ReturnType { get; set; } = Symbols.Void;
 
     int loopDepth;
@@ -42,13 +47,25 @@ class Semantics
                     {
                         var symbol = (StructSymbol)Symbols.Registery[structStmt.Name];
 
+                        Dictionary<string, SemanticFieldInfo> fieldInfoRegistery = [];
+                        SemanticFieldInfo[symbol] = fieldInfoRegistery;
+
                         HashSet<string> knownFields = [];
                         foreach (var field in structStmt.Fields)
                         {
-                            if (!knownFields.Add(field.Name))
-                                throw new Error($"'{field.Name}' is a duplicate field from '{structStmt.Name}'");
-                            var fieldSymbol = ResolveSymbol(field.AstSymbol);
-                            symbol.Fields[field.Name] = fieldSymbol;
+                            var fieldParam = field.AstParameter;
+
+                            if (!knownFields.Add(fieldParam.Name))
+                                throw new Error($"'{fieldParam.Name}' is a duplicate field from '{structStmt.Name}'");
+
+                            var fieldSymbol = ResolveSymbol(fieldParam.AstSymbol);
+                            symbol.Fields[fieldParam.Name] = fieldSymbol;
+
+                            fieldInfoRegistery[fieldParam.Name] = new(
+                                fieldParam.Name,
+                                field.ReadAccess,
+                                field.WriteAccess
+                            );
                         }
 
                         visitStates[symbol] = VisitState.Unvisited;
@@ -69,11 +86,26 @@ class Semantics
                     if (stmt is FunctionStmt functionStmt)
                     {
                         var functionSymbol = ResolveFunctionSigniture(functionStmt);
+
+                        foreach (var permission in functionStmt.FieldPermissions)
+                        {
+                            if (!Symbols.Registery.TryGetValue(permission.ParentName, out var symbol))
+                                throw new Error($"'{permission.ParentName}' does not exist", functionStmt);
+
+                            if (symbol is not StructSymbol structSymbol)
+                                throw new Error($"'{symbol}' is not a valid struct", functionStmt);
+
+                            if (!structSymbol.Fields.ContainsKey(permission.FieldName))
+                                throw new Error($"'{structSymbol}' does not contain field '{permission.FieldName}'", functionStmt);
+                        }
+
                         BoundFunctions[functionStmt.Name] = functionSymbol;
                     }
 
                     if (stmt is ExternStmt externStmt)
                     {
+                        if (externStmt.FunctionStmt.FieldPermissions.Count > 0)
+                            throw new Error($"Extern functions are not allowed to have field permissions", externStmt.Position);
                         var functionSymbol = ResolveFunctionSigniture(externStmt.FunctionStmt);
                         ExternFunctions[externStmt.FunctionStmt.Name] = functionSymbol;
                     }
@@ -197,11 +229,24 @@ class Semantics
                     Scopes.SaveLocal(parameter, local);
                 }
 
+                var readPerms = functionStmt.FieldPermissions
+                    .Where(x => x.IsReadAccess)
+                    .GroupBy(x => (StructSymbol)Symbols.Registery[x.ParentName])
+                    .ToDictionary(x => x.Key, x => x.Select(p => p.FieldName).ToHashSet());
+
+                var writePerms = functionStmt.FieldPermissions
+                    .Where(x => !x.IsReadAccess)
+                    .GroupBy(x => (StructSymbol)Symbols.Registery[x.ParentName])
+                    .ToDictionary(x => x.Key, x => x.Select(p => p.FieldName).ToHashSet());
+
                 var semantics = new Semantics()
                 {
                     BoundFunctions = BoundFunctions,
                     ExternFunctions = ExternFunctions,
                     Overloads = Overloads,
+                    SemanticFieldInfo = SemanticFieldInfo,
+                    ReadPermissions = readPerms,
+                    WritePermissions = writePerms,
                     ReturnType = symbol.ReturnSymbol
                 };
 
@@ -414,6 +459,8 @@ class Semantics
                     var symbol = ResolveSymbol(intExpr.Symbol);
                     if (symbol is not NumericSymbol numericSymbol || numericSymbol.IsFloat)
                         throw new Error($"'{intExpr.Symbol}' is not a valid integer type");
+                    if (!FitsInteger(intExpr.Value, numericSymbol))
+                        throw new Error($"Integer literal '{intExpr.Value.ToString(CultureInfo.InvariantCulture)}' does not fit '{numericSymbol}'", intExpr);
                     return new(new BoundIntExpr(intExpr.Value, symbol, intExpr.Position), symbol);
                 }
 
@@ -422,6 +469,8 @@ class Semantics
                     var symbol = ResolveSymbol(floatExpr.Symbol);
                     if (symbol is not NumericSymbol numericSymbol || !numericSymbol.IsFloat)
                         throw new Error($"'{floatExpr.Symbol}' is not a valid floating point type");
+                    if (!FitsFloat(floatExpr.Value, numericSymbol))
+                        throw new Error($"Floating-point literal '{floatExpr.Value.ToString("0.#################", CultureInfo.InvariantCulture)}' does not fit '{numericSymbol}'", floatExpr);
                     return new(new BoundFloatExpr(floatExpr.Value, symbol, floatExpr.Position), symbol);
                 }
 
@@ -557,6 +606,17 @@ class Semantics
 
             case UnaryExpr unaryExpr:
                 {
+                    if (unaryExpr.Op == TokenType.Sub &&
+                        unaryExpr.Right is IntExpr literal &&
+                        ResolveSymbol(literal.Symbol) is NumericSymbol { IsSigned: true, IsFloat: false })
+                    {
+                        return ResolveExpr(literal with
+                        {
+                            Value = -literal.Value,
+                            Position = unaryExpr.Position
+                        });
+                    }
+
                     var right = ResolveExpr(unaryExpr.Right);
 
                     var newExpr = new BoundUnaryExpr(
@@ -725,7 +785,7 @@ class Semantics
                     }
                     else if (addressOfExpr.Target is MemberExpr memberExpr)
                     {
-                        var resolved = ResolveExpr(memberExpr);
+                        var resolved = ResolveMember(memberExpr, FieldAccessMode.ReadWrite);
                         var pointer = new PointerSymbol(resolved.Symbol);
                         return new(addressOfExpr with { Target = resolved.Expr }, pointer);
                     }
@@ -816,18 +876,12 @@ class Semantics
 
             case MemberExpr memberExpr:
                 {
-                    var target = ResolveExpr(memberExpr.Target);
-                    if (target.Symbol is not StructSymbol structSymbol)
-                        throw new Error($"Cannot member access '{target.Symbol}'", memberExpr);
-                    if (!structSymbol.Fields.TryGetValue(memberExpr.Member, out var symbol))
-                        throw new Error($"'{target.Symbol}' does not contain member '{memberExpr.Member}'", memberExpr);
-                    int index = structSymbol.Fields.Keys.ToList().IndexOf(memberExpr.Member);
-                    return new(new BoundMemberExpr(target.Expr, structSymbol, index), symbol);
+                    return ResolveMember(memberExpr, FieldAccessMode.Read);
                 }
 
             case MemberAssignExpr memberAssignExpr:
                 {
-                    var resolved = ResolveExpr(memberAssignExpr.MemberExpr);
+                    var resolved = ResolveMember(memberAssignExpr.MemberExpr, FieldAccessMode.Write);
                     var value = ResolveExpr(memberAssignExpr.Value);
                     if (!resolved.Symbol.CanBeAssignedBy(value.Symbol))
                         throw new Error($"Cannot member assign '{value.Symbol}' to '{resolved.Symbol}'");
@@ -1096,5 +1150,85 @@ class Semantics
             throw new Error($"Ambiguous overload '{bestCandidate}' from '{overloadName}'", position);
 
         return bestCandidate;
+    }
+
+    public bool FitsInteger(BigInteger value, NumericSymbol numericSymbol)
+    {
+        if (numericSymbol.IsFloat)
+            return false;
+
+        BigInteger min = 0;
+        BigInteger max = 0;
+
+        if (numericSymbol.IsSigned)
+        {
+            int bits = numericSymbol.Bits - 1;
+
+            min = -BigInteger.Pow(2, bits);
+            max = BigInteger.Pow(2, bits) - 1;
+        }
+        else
+        {
+            max = BigInteger.Pow(2, numericSymbol.Bits) - 1;
+        }
+
+        return value >= min && value <= max;
+    }
+
+    public bool FitsFloat(double value, NumericSymbol type)
+    {
+        if (!type.IsFloat || !double.IsFinite(value))
+            return false;
+
+        return type.Bits switch
+        {
+            32 => Math.Abs(value) <= float.MaxValue,
+            64 => true,
+            _ => false
+        };
+    }
+
+    public Resolved ResolveMember(MemberExpr memberExpr, FieldAccessMode accessMode)
+    {
+        Resolved target;
+
+        if (memberExpr.Target is MemberExpr inner)
+            target = ResolveMember(inner, accessMode);
+        else
+            target = ResolveExpr(memberExpr.Target);
+
+        if (target.Symbol is not StructSymbol structSymbol)
+            throw new Error($"'{target.Symbol}' cannot be member accessed", memberExpr);
+
+        if (!structSymbol.Fields.TryGetValue(memberExpr.Member, out var fieldSymbol))
+            throw new Error($"'{target.Symbol}' does not contain member '{memberExpr.Member}'", memberExpr);
+
+        var semanticFields = SemanticFieldInfo[structSymbol];
+
+        var targetField = semanticFields[memberExpr.Member];
+
+        ReadPermissions.TryGetValue(structSymbol, out var readPerms);
+        readPerms ??= [];
+
+        WritePermissions.TryGetValue(structSymbol, out var writePerms);
+        writePerms ??= [];
+
+        if (accessMode is FieldAccessMode.Read or FieldAccessMode.ReadWrite &&
+            targetField.ReadAccess is FieldAccess.Gaurded)
+        {
+            if (!readPerms.Contains(targetField.Name))
+                throw new Error($"'{targetField.Name}' does not have read permissions", memberExpr);
+        }
+
+        if (accessMode is FieldAccessMode.Write or FieldAccessMode.ReadWrite
+            && targetField.WriteAccess is FieldAccess.Gaurded)
+        {
+            if (!writePerms.Contains(targetField.Name))
+                throw new Error($"'{targetField.Name}' does not have write permissions", memberExpr);
+        }
+
+        int index = structSymbol.Fields.Keys.ToList().IndexOf(memberExpr.Member);
+
+        return new(new BoundMemberExpr(target.Expr, structSymbol, index), fieldSymbol);
     }
 }

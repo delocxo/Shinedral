@@ -1,1 +1,1 @@
-extern variadic printf(format: u8*) -> i32;
+extern variadic print(format: u8*) : print -> i32;

@@ -35,7 +35,7 @@ record BoundSizeOfExpr(Symbol Symbol, Position Position) : Expr(Position);
 record IndexAssignExpr(IndexExpr IndexExpr, Expr Value) : Expr(IndexExpr.Position);
 record ConstructorExpr(string Name, List<Expr> Arguments, Position Position) : Expr(Position);
 record BoundConstructorExpr(StructSymbol Symbol, List<Expr> Arguments, Position Position) : Expr(Position);
-record MemberExpr(Expr Target, string Member) : Expr(Target.Position);
+record MemberExpr(Expr Target, string Member, bool BypassReadRestriction = false) : Expr(Target.Position);
 record BoundMemberExpr(Expr Target, StructSymbol StructSymbol, int Index) : Expr(Target.Position);
 record MemberAssignExpr(MemberExpr MemberExpr, Expr Value) : Expr(MemberExpr.Position);
 record BoundMemberAssignExpr(BoundMemberExpr BoundMemberExpr, Expr Value) : Expr(BoundMemberExpr.Position);
@@ -58,6 +58,7 @@ record BoundParameter(string Name, Symbol Symbol);
 
 abstract record Stmt(bool TopLevelAllowed, Position Position) : IPosition;
 record BareStmt(Expr Expr) : Stmt(false, Expr.Position);
+record FunctionFieldPermissionInfo(string ParentName, string FieldName, bool IsReadAccess);
 record FunctionStmt(
     string Name,
     AstSymbol ReturnSymbol,
@@ -65,6 +66,7 @@ record FunctionStmt(
     List<Stmt> Body,
     bool isVariaic,
     string? Overload,
+    List<FunctionFieldPermissionInfo> FieldPermissions,
     Position Position
 ) : Stmt(true, Position);
 record BoundFunctionStmt(
@@ -85,5 +87,10 @@ record BreakStmt(Position Position) : Stmt(false, Position);
 record ContinueStmt(Position Position) : Stmt(false, Position);
 record ForStmt(VarStmt Initializer, Expr Condition, Expr Increment, List<Stmt> Body, Position Position) : Stmt(false, Position);
 record BoundForStmt(BoundVarStmt Initializer, Expr Condition, Expr Increment, List<Stmt> Body, Position Position) : Stmt(false, Position);
-record StructStmt(string Name, List<AstParameter> Fields, Position Position) : Stmt(true, Position);
+record FieldInfo(
+    AstParameter AstParameter,
+    FieldAccess ReadAccess = FieldAccess.Public,
+    FieldAccess WriteAccess = FieldAccess.Public
+);
+record StructStmt(string Name, List<FieldInfo> Fields, Position Position) : Stmt(true, Position);
 record ImportStmt(string Path, Position Position) : Stmt(true, Position);

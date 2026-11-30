@@ -7,6 +7,7 @@
     Function, Var, Const, Cast, Bitcast,
     Extern, Sizeof, Struct, Variadic, VaStart,
     VaArg, VaEnd, Erase, Unerase, Import,
+    Public, Guarded,
 
     Add, Sub, Mul, Div, Mod,
     IsEqual, NotEqual, Less, Greater,

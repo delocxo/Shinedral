@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 Symbols.Register(
     Symbols.Int8,
     Symbols.Int16,
@@ -13,6 +15,8 @@ Symbols.Register(
     Symbols.Void,
     Symbols.VaList
 );
+
+var buildTime = Stopwatch.StartNew();
 
 try
 {
@@ -49,6 +53,17 @@ catch (Error err)
 }
 finally
 {
-    Console.Error.WriteLine($"Build failed with {Error.ErrorReports.Count} error(s).");
-    Error.ErrorReports.ForEach(err => err.Print());
+    buildTime.Stop();
+
+    string secondsFormated = $"{buildTime.Elapsed.TotalSeconds:F3}";
+
+    if (Error.ErrorReports.Count > 0)
+    {
+        Console.Error.WriteLine($"Build failed with {Error.ErrorReports.Count} error(s) in {secondsFormated} seconds.");
+        Error.ErrorReports.ForEach(err => err.Print());
+    }
+    else
+    {
+        Console.Error.WriteLine($"Build succeeded in {secondsFormated} seconds.");
+    }
 }
