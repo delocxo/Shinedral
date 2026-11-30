@@ -109,6 +109,11 @@ class Parser
 
         Expect(TokenType.RightParen);
 
+        string? overload = null;
+
+        if (Match(TokenType.Colon))
+            overload = Expect(TokenType.Identifier);
+
         Expect(TokenType.SkinnyArrow);
 
         var returnSymbol = ParseSymbol();
@@ -118,7 +123,7 @@ class Parser
         if (parseBody)
             body = ParseBody();
 
-        return new(name, returnSymbol, parameters, body, isVariadic, pos);
+        return new(name, returnSymbol, parameters, body, isVariadic, overload, pos);
     }
 
     ReturnStmt ParseReturn()

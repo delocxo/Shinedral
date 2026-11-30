@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Text;
 
-abstract record Expr(Position Position) : IPosition;
+record Expr(Position Position) : IPosition;
 record IntExpr(BigInteger Value, AstSymbol Symbol, Position Position) : Expr(Position);
 record FloatExpr(double Value, AstSymbol Symbol, Position Position) : Expr(Position);
 record BoundIntExpr(BigInteger Value, Symbol Symbol, Position Position) : Expr(Position);
@@ -64,6 +64,7 @@ record FunctionStmt(
     List<AstParameter> Parameters,
     List<Stmt> Body,
     bool isVariaic,
+    string? Overload,
     Position Position
 ) : Stmt(true, Position);
 record BoundFunctionStmt(

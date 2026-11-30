@@ -2,12 +2,21 @@ import "array.shn";
 import "io.shn";
 
 function main() -> i32 {
-    var array: Array* = arrayCreate(sizeof(i32));
+    var array: Array* = arrayCreate(sizeof(i32), null);
+
     arrayAdd(array, @100i32);
+    arrayAdd(array, @25i32);
+    arrayAdd(array, @50i32);
+    arrayAdd(array, @75i32);
+
+    arrayReverse(array);
+
     for (var i: u64 = 0u64; i < (*array).count; i = i + 1u64)
     {
-        printf("%d", <i32>arrayGet(array, i));
+        printf("%d\n", <i32>arrayGet(array, i));
     }
+    
     arrayDestroy(array);
+
     return 0 i32;
 }

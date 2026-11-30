@@ -90,7 +90,7 @@ record Symbol(string Name, bool IsPointer = false)
     public sealed override string ToString()
     {
         if (this is FunctionSymbol functionSymbol)
-            return $"{(functionSymbol.IsVariadic ? "variadic " : "")}function({string.Join(", ", functionSymbol.Parameters.Select(x => $"{x.Name}: {x.Symbol}"))}) -> {functionSymbol.ReturnSymbol}";
+            return $"{(functionSymbol.IsVariadic ? "variadic " : "")}{functionSymbol.Name}({string.Join(", ", functionSymbol.Parameters.Select(x => $"{x.Name}: {x.Symbol}"))}) -> {functionSymbol.ReturnSymbol}";
         return Name;
     }
 }
@@ -98,7 +98,7 @@ record Symbol(string Name, bool IsPointer = false)
 record NumericSymbol(string Name, int Bits, bool IsSigned, bool IsFloat) : Symbol(Name);
 record BoolSymbol() : Symbol("bool");
 record VoidSymbol() : Symbol("void");
-record FunctionSymbol(Symbol ReturnSymbol, List<BoundParameter> Parameters, string Name = "function", bool IsVariadic = false) : Symbol(Name, true)
+record FunctionSymbol(Symbol ReturnSymbol, List<BoundParameter> Parameters, string Name = "function", bool IsVariadic = false, bool IsOverloaded = false) : Symbol(Name, true)
 {
     public override bool Compare(Symbol other)
     {
@@ -110,6 +110,15 @@ record FunctionSymbol(Symbol ReturnSymbol, List<BoundParameter> Parameters, stri
                 .Zip(right.Parameters)
                 .All(x => x.First.Symbol.Compare(x.Second.Symbol)) &&
             ReturnSymbol.Compare(right.ReturnSymbol) &&
+            IsVariadic == right.IsVariadic;
+    }
+
+    public bool CompareWithoutReturnSymbol(FunctionSymbol right)
+    {
+        return Parameters.Count == right.Parameters.Count &&
+            Parameters
+                .Zip(right.Parameters)
+                .All(x => x.First.Symbol.Compare(x.Second.Symbol)) &&
             IsVariadic == right.IsVariadic;
     }
 }

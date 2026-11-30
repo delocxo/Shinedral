@@ -12,6 +12,7 @@ class Semantics
 {
     public Dictionary<string, FunctionSymbol> BoundFunctions { get; set; } = [];
     public Dictionary<string, FunctionSymbol> ExternFunctions { get; set; } = [];
+    public Dictionary<string, List<FunctionSymbol>> Overloads { get; set; } = [];
     public Symbol ReturnType { get; set; } = Symbols.Void;
 
     int loopDepth;
@@ -65,16 +66,18 @@ class Semantics
             {
                 if (stmt is FunctionStmt functionStmt)
                 {
-                    var functionSymbol = ResolveAndVerfiyFunctionReturnAndParameters(functionStmt);
+                    var functionSymbol = ResolveFunctionSigniture(functionStmt);
                     BoundFunctions[functionStmt.Name] = functionSymbol;
                 }
 
                 if (stmt is ExternStmt externStmt)
                 {
-                    var functionSymbol = ResolveAndVerfiyFunctionReturnAndParameters(externStmt.FunctionStmt);
+                    var functionSymbol = ResolveFunctionSigniture(externStmt.FunctionStmt);
                     ExternFunctions[externStmt.FunctionStmt.Name] = functionSymbol;
                 }
             }
+
+            // Overloads.Values.ToList().ForEach(x => x.ForEach(Console.WriteLine));
         }
 
         foreach (Stmt stmt in ast)
@@ -84,7 +87,7 @@ class Semantics
     }
 
     // Long ass name
-    FunctionSymbol ResolveAndVerfiyFunctionReturnAndParameters(FunctionStmt functionStmt)
+    FunctionSymbol ResolveFunctionSigniture(FunctionStmt functionStmt)
     {
         if (functionStmt.isVariaic && functionStmt.Parameters.Count < 1)
             throw new Error($"'{functionStmt.Name}' requires atleast 1 parameter since its variadic", functionStmt);
@@ -102,9 +105,33 @@ class Semantics
         }
 
         var returnSymbol = ResolveSymbol(functionStmt.ReturnSymbol);
-        var functionSymbol = new FunctionSymbol(returnSymbol, boundParameters, functionStmt.Name, functionStmt.isVariaic);
+        var functionSymbol = new FunctionSymbol(
+            returnSymbol,
+            boundParameters,
+            functionStmt.Name,
+            functionStmt.isVariaic,
+            functionStmt.Overload is not null
+        );
 
         VerfiyName(functionStmt.Name, functionStmt);
+
+        if (functionStmt.Overload is not null)
+        {
+            if (!Overloads.TryGetValue(functionStmt.Overload, out var overloadSet))
+            {
+                VerfiyName(functionStmt.Overload, functionStmt);
+                overloadSet = new();
+                Overloads[functionStmt.Overload] = overloadSet;
+            }
+
+            foreach (var overload in overloadSet)
+            {
+                if (functionSymbol.CompareWithoutReturnSymbol(overload))
+                    throw new Error($"'{functionStmt.Overload}' already contains overload '{overload}'", functionStmt);
+            }
+
+            overloadSet.Add(functionSymbol);
+        }
 
         return functionSymbol;
     }
@@ -156,6 +183,7 @@ class Semantics
             {
                 BoundFunctions = BoundFunctions,
                 ExternFunctions = ExternFunctions,
+                Overloads = Overloads,
                 ReturnType = symbol.ReturnSymbol
             };
 
@@ -377,6 +405,8 @@ class Semantics
                         return new(nameExpr, symbol);
                     if (ExternFunctions.TryGetValue(nameExpr.Name, out var externSymbol))
                         return new(nameExpr, externSymbol);
+                    if (Overloads.ContainsKey(nameExpr.Name))
+                        throw new Error($"Overload '{nameExpr.Name}' cannot be loaded", nameExpr);
                     var local = Scopes.Resolve(nameExpr.Name, nameExpr.Position);
                     Scopes.SaveLocal(nameExpr, local);
                     return new(nameExpr, local.Symbol);
@@ -564,14 +594,35 @@ class Semantics
 
             case CallExpr callExpr:
                 {
-                    var target = ResolveExpr(callExpr.Target);
-
-                    if (target.Symbol is not FunctionSymbol symbol)
-                        throw new Error($"'{target.Symbol}' is not callable", callExpr.Position);
+                    Resolved target = new(new Expr(callExpr.Position), Symbols.Null);
 
                     var arguments = callExpr.Exprs
                         .Select(ResolveExpr)
                         .ToList();
+
+                    bool resolveTarget = true;
+
+                    if (callExpr.Target is NameExpr nameExpr)
+                    {
+                        if (Overloads.TryGetValue(nameExpr.Name, out var overloadSet))
+                        {
+                            var overload = ResolveOverload(
+                                nameExpr.Name,
+                                overloadSet,
+                                arguments,
+                                callExpr
+                            );
+
+                            target = new(new NameExpr(overload.Name, nameExpr.Position), overload);
+                            resolveTarget = false;
+                        }
+                    }
+
+                    if (resolveTarget)
+                        target = ResolveExpr(callExpr.Target);
+
+                    if (target.Symbol is not FunctionSymbol symbol)
+                        throw new Error($"'{target.Symbol}' is not callable", callExpr.Position);
 
                     if (symbol.IsVariadic)
                     {
@@ -820,12 +871,18 @@ class Semantics
 
         if (symbol.IsVariadic)
             throw new Error("Function 'main' cannot be variadic");
+
+        if (symbol.IsOverloaded)
+            throw new Error("Funciton 'main' cannot be overloaded");
     }
 
     void VerfiyName(string name, IPosition position)
     {
         if (BoundFunctions.ContainsKey(name) || ExternFunctions.ContainsKey(name))
-            throw new Error($"'{name}' is a existing function", position);
+            throw new Error($"'{name}' is an existing function", position);
+
+        if (Overloads.ContainsKey(name))
+            throw new Error($"'{name}' is an existing overload", position);
     }
 
     DerefExpr ResolveIndexExpr(IndexExpr indexExpr)
@@ -894,5 +951,103 @@ class Semantics
         }
 
         return newStmts;
+    }
+
+    FunctionSymbol ResolveOverload
+        (string overloadName,
+        List<FunctionSymbol> overloadSet,
+        List<Resolved> arguments,
+        IPosition position)
+    {
+        List<FunctionSymbol> initialCandidates = [];
+
+        foreach (var candidate in overloadSet)
+        {
+            if (candidate.IsOverloaded)
+            {
+                if (candidate.IsVariadic)
+                {
+                    if (arguments.Count < candidate.Parameters.Count)
+                        continue;
+                }
+                else
+                {
+                    if (arguments.Count != candidate.Parameters.Count)
+                        continue;
+                }
+
+                initialCandidates.Add(candidate);
+            }
+        }
+
+        List<(FunctionSymbol Symbol, List<int> Ranks)> rankedCandidates = [];
+
+        foreach (var candidate in initialCandidates)
+        {
+            List<int> ranks = [];
+            bool matchesParameters = true;
+
+            for (int i = 0; i < candidate.Parameters.Count; i++)
+            {
+                var parameterType = candidate.Parameters[i].Symbol;
+                var argumentType = arguments[i].Symbol;
+
+                if (parameterType.Compare(argumentType))
+                    ranks.Add(2);
+
+                else if (parameterType.CanBeAssignedBy(argumentType))
+                    ranks.Add(1);
+
+                else
+                {
+                    matchesParameters = false;
+                    break;
+                }
+            }
+
+            while (ranks.Count < arguments.Count)
+                ranks.Add(0);
+
+            if (matchesParameters)
+                rankedCandidates.Add((candidate, ranks));
+        }
+
+        FunctionSymbol? bestCandidate = null;
+        int bestScore = -1;
+        bool ambiguous = false;
+
+        foreach (var ranked in rankedCandidates)
+        {
+            var sum = ranked.Ranks.Sum();
+
+            if (sum > bestScore)
+            {
+                bestCandidate = ranked.Symbol;
+                bestScore = sum;
+                ambiguous = false;
+            }
+
+            else if (sum == bestScore)
+            {
+                // no score can be -1, best candidate shouldnt be null at this time
+                if (bestCandidate!.IsVariadic && !ranked.Symbol.IsVariadic)
+                {
+                    bestCandidate = ranked.Symbol;
+                    ambiguous = false;
+                }
+
+                else if ((bestCandidate!.IsVariadic && ranked.Symbol.IsVariadic) ||
+                    (!bestCandidate!.IsVariadic && !ranked.Symbol.IsVariadic))
+                    ambiguous = true;
+            }
+        }
+
+        if (bestCandidate is null)
+            throw new Error($"No matching overload was found of '{overloadName}'", position);
+
+        if (ambiguous)
+            throw new Error($"Ambiguous overload '{bestCandidate}' from '{overloadName}'", position);
+
+        return bestCandidate;
     }
 }
