@@ -34,6 +34,9 @@ try
     var resolved = semantics.ResolveStmts(ast, true);
     semantics.VerfiyMain();
 
+    if (Error.ErrorReports.Count > 0)
+        return;
+
     var generator = new IrGeneration(semantics);
     generator.Registeration();
     generator.GenerateStmts(resolved);
@@ -42,5 +45,10 @@ try
 }
 catch (Error err)
 {
-    err.Print();
+    Error.ErrorReports.Add(err);
+}
+finally
+{
+    Console.Error.WriteLine($"Build failed with {Error.ErrorReports.Count} error(s).");
+    Error.ErrorReports.ForEach(err => err.Print());
 }

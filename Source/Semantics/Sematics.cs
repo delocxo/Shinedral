@@ -21,67 +21,83 @@ class Semantics
     {
         List<Stmt> resolved = [];
 
-        if (registrationPass)
+        try
         {
-            foreach (Stmt stmt in ast)
+            if (registrationPass)
             {
-                if (stmt is StructStmt structStmt)
+                foreach (Stmt stmt in ast)
                 {
-                    if (!Symbols.Registery.TryAdd(structStmt.Name, new StructSymbol(structStmt.Name, [])))
-                        throw new Error($"'{structStmt.Name}' is already a type", structStmt);
-                }
-            }
-
-            Dictionary<StructSymbol, VisitState> visitStates = [];
-
-            foreach (Stmt stmt in ast)
-            {
-                if (stmt is StructStmt structStmt)
-                {
-                    var symbol = (StructSymbol)Symbols.Registery[structStmt.Name];
-
-                    HashSet<string> knownFields = [];
-                    foreach (var field in structStmt.Fields)
+                    if (stmt is StructStmt structStmt)
                     {
-                        if (!knownFields.Add(field.Name))
-                            throw new Error($"'{field.Name}' is a duplicate field from '{structStmt.Name}'");
-                        var fieldSymbol = ResolveSymbol(field.AstSymbol);
-                        symbol.Fields[field.Name] = fieldSymbol;
+                        if (!Symbols.Registery.TryAdd(structStmt.Name, new StructSymbol(structStmt.Name, [])))
+                            throw new Error($"'{structStmt.Name}' is already a type", structStmt);
+                    }
+                }
+
+                Dictionary<StructSymbol, VisitState> visitStates = [];
+
+                foreach (Stmt stmt in ast)
+                {
+                    if (stmt is StructStmt structStmt)
+                    {
+                        var symbol = (StructSymbol)Symbols.Registery[structStmt.Name];
+
+                        HashSet<string> knownFields = [];
+                        foreach (var field in structStmt.Fields)
+                        {
+                            if (!knownFields.Add(field.Name))
+                                throw new Error($"'{field.Name}' is a duplicate field from '{structStmt.Name}'");
+                            var fieldSymbol = ResolveSymbol(field.AstSymbol);
+                            symbol.Fields[field.Name] = fieldSymbol;
+                        }
+
+                        visitStates[symbol] = VisitState.Unvisited;
+                    }
+                }
+
+                foreach (Stmt stmt in ast)
+                {
+                    if (stmt is StructStmt structStmt)
+                    {
+                        var symbol = (StructSymbol)Symbols.Registery[structStmt.Name];
+                        VerifyStruct(symbol, visitStates, stmt.Position);
+                    }
+                }
+
+                foreach (Stmt stmt in ast)
+                {
+                    if (stmt is FunctionStmt functionStmt)
+                    {
+                        var functionSymbol = ResolveFunctionSigniture(functionStmt);
+                        BoundFunctions[functionStmt.Name] = functionSymbol;
                     }
 
-                    visitStates[symbol] = VisitState.Unvisited;
+                    if (stmt is ExternStmt externStmt)
+                    {
+                        var functionSymbol = ResolveFunctionSigniture(externStmt.FunctionStmt);
+                        ExternFunctions[externStmt.FunctionStmt.Name] = functionSymbol;
+                    }
                 }
+
+                // Overloads.Values.ToList().ForEach(x => x.ForEach(Console.WriteLine));
             }
-
-            foreach (Stmt stmt in ast)
-            {
-                if (stmt is StructStmt structStmt)
-                {
-                    var symbol = (StructSymbol)Symbols.Registery[structStmt.Name];
-                    VerifyStruct(symbol, visitStates, stmt.Position);
-                }
-            }
-
-            foreach (Stmt stmt in ast)
-            {
-                if (stmt is FunctionStmt functionStmt)
-                {
-                    var functionSymbol = ResolveFunctionSigniture(functionStmt);
-                    BoundFunctions[functionStmt.Name] = functionSymbol;
-                }
-
-                if (stmt is ExternStmt externStmt)
-                {
-                    var functionSymbol = ResolveFunctionSigniture(externStmt.FunctionStmt);
-                    ExternFunctions[externStmt.FunctionStmt.Name] = functionSymbol;
-                }
-            }
-
-            // Overloads.Values.ToList().ForEach(x => x.ForEach(Console.WriteLine));
+        }
+        catch (Error error)
+        {
+            Error.ErrorReports.Add(error);
         }
 
         foreach (Stmt stmt in ast)
-            resolved.Add(ResolveStmt(stmt));
+        {
+            try
+            {
+                resolved.Add(ResolveStmt(stmt));
+            }
+            catch (Error error)
+            {
+                Error.ErrorReports.Add(error);
+            }
+        }
 
         return resolved;
     }
@@ -162,47 +178,53 @@ class Semantics
     Stmt ResolveStmt(Stmt stmt)
     {
         if (!stmt.TopLevelAllowed && Scopes.AtGlobalLevel)
-            throw new Error($"Cannot use statement '{stmt.GetType().Name}' at the top level");
+            throw new Error($"Cannot use statement '{stmt.GetType().Name}' at the top level", stmt);
 
         if (stmt is FunctionStmt functionStmt)
         {
-            if (!Scopes.AtGlobalLevel)
-                throw new Error($"Can only declare functions at the global scope");
-
-            var symbol = BoundFunctions[functionStmt.Name];
-
-            Scopes.BeginScope();
-
-            foreach (var parameter in symbol.Parameters)
+            try
             {
-                var local = Scopes.Declare(parameter.Name, parameter.Symbol, false, stmt);
-                Scopes.SaveLocal(parameter, local);
+                if (!Scopes.AtGlobalLevel)
+                    throw new Error($"Can only declare functions at the global scope", stmt);
+
+                var symbol = BoundFunctions[functionStmt.Name];
+
+                Scopes.BeginScope();
+
+                foreach (var parameter in symbol.Parameters)
+                {
+                    var local = Scopes.Declare(parameter.Name, parameter.Symbol, false, stmt);
+                    Scopes.SaveLocal(parameter, local);
+                }
+
+                var semantics = new Semantics()
+                {
+                    BoundFunctions = BoundFunctions,
+                    ExternFunctions = ExternFunctions,
+                    Overloads = Overloads,
+                    ReturnType = symbol.ReturnSymbol
+                };
+
+                var body = semantics.ResolveStmts(functionStmt.Body);
+
+                if (!symbol.ReturnSymbol.Compare(Symbols.Void) &&
+                    (body.Count == 0 ||
+                    body[^1] is not ReturnStmt functionReturn ||
+                    functionReturn.Expr is null))
+                    throw new Error($"'{functionStmt.Name}' must have a final return value", functionStmt);
+
+                return new BoundFunctionStmt(
+                    functionStmt.Name,
+                    symbol.ReturnSymbol,
+                    symbol.Parameters,
+                    body,
+                    stmt.Position
+                );
             }
-
-            var semantics = new Semantics()
+            finally
             {
-                BoundFunctions = BoundFunctions,
-                ExternFunctions = ExternFunctions,
-                Overloads = Overloads,
-                ReturnType = symbol.ReturnSymbol
-            };
-
-            var body = semantics.ResolveStmts(functionStmt.Body);
-
-            if (!symbol.ReturnSymbol.Compare(Symbols.Void) &&
-                (body.Count == 0 ||
-                body[^1] is not ReturnStmt functionReturn ||
-                functionReturn.Expr is null))
-                throw new Error($"'{functionStmt.Name}' must have a final return value");
-
-            Scopes.EndScope();
-
-            return new BoundFunctionStmt(
-                functionStmt.Name,
-                symbol.ReturnSymbol,
-                symbol.Parameters,
-                body,
-            stmt.Position);
+                Scopes.EndScope();
+            }
         }
 
         if (stmt is ReturnStmt returnStmt)
@@ -224,16 +246,17 @@ class Semantics
 
         if (stmt is VarStmt varStmt)
         {
-            if (BoundFunctions.ContainsKey(varStmt.Name))
-                throw new Error($"'{varStmt.Name}' is an existing function", varStmt);
+            VerfiyName(varStmt.Name, varStmt);
 
             var symbol = ResolveSymbol(varStmt.Symbol);
             symbol.RejectVoid(varStmt.Symbol);
 
-            var local = Scopes.Declare(varStmt.Name, symbol, varStmt.IsConst, varStmt);
-
             var resolved = ResolveExpr(varStmt.Expr);
-            Scopes.Assign(varStmt.Name, resolved.Symbol, true, varStmt);
+
+            if (!symbol.CanBeAssignedBy(resolved.Symbol))
+                throw new Error($"Cannot assign '{resolved.Symbol}' to '{symbol}'", varStmt);
+
+            var local = Scopes.Declare(varStmt.Name, symbol, varStmt.IsConst, varStmt);
 
             var bound = new BoundVarStmt(
                 varStmt.Name,
@@ -273,9 +296,15 @@ class Semantics
 
             if (ifStmt.ElseBody is not null)
             {
-                Scopes.BeginScope();
-                elseBody = ResolveStmts(ifStmt.ElseBody);
-                Scopes.EndScope();
+                try
+                {
+                    Scopes.BeginScope();
+                    elseBody = ResolveStmts(ifStmt.ElseBody);
+                }
+                finally
+                {
+                    Scopes.EndScope();
+                }
             }
 
             return new IfStmt(newBranches, elseBody, ifStmt.Position);
@@ -303,43 +332,48 @@ class Semantics
 
         if (stmt is ForStmt forStmt)
         {
+            int outerLoopDepth = loopDepth;
             Scopes.BeginScope();
 
-            var initializer = (BoundVarStmt)ResolveStmt(forStmt.Initializer);
+            try
+            {
+                var initializer = (BoundVarStmt)ResolveStmt(forStmt.Initializer);
 
-            var condition = ResolveExpr(forStmt.Condition);
-            condition.Symbol.RejectIfNotSymbol(Symbols.Bool, forStmt.Condition);
+                var condition = ResolveExpr(forStmt.Condition);
+                condition.Symbol.RejectIfNotSymbol(Symbols.Bool, forStmt.Condition);
 
-            var increment = ResolveExpr(forStmt.Increment);
+                var increment = ResolveExpr(forStmt.Increment);
 
-            loopDepth++;
+                loopDepth++;
 
-            var body = ResolveStmts(forStmt.Body);
+                var body = ResolveStmts(forStmt.Body);
 
-            loopDepth--;
-
-            Scopes.EndScope();
-
-            return new BoundForStmt(
-                initializer,
-                condition.Expr,
-                increment.Expr,
-                body,
-                forStmt.Position
-            );
+                return new BoundForStmt(
+                    initializer,
+                    condition.Expr,
+                    increment.Expr,
+                    body,
+                    forStmt.Position
+                );
+            }
+            finally
+            {
+                loopDepth = outerLoopDepth;
+                Scopes.EndScope();
+            }
         }
 
         if (stmt is StructStmt)
         {
             if (!Scopes.AtGlobalLevel)
-                throw new Error($"Can only declare structs at the global scope");
+                throw new Error($"Can only declare structs at the global scope", stmt);
             return stmt;
         }
 
         if (stmt is ImportStmt)
         {
             if (!Scopes.AtGlobalLevel)
-                throw new Error($"Cannot import at the local level");
+                throw new Error($"Cannot import at the local level", stmt);
             return stmt;
         }
 
@@ -348,16 +382,27 @@ class Semantics
 
     IfBranch ResolveIfBranch(IfBranch branch, bool isLoop = false)
     {
-        var resolved = ResolveExpr(branch.Expr);
-        resolved.Symbol.RejectIfNotSymbol(Symbols.Bool, branch);
-        Scopes.BeginScope();
-        if (isLoop)
-            loopDepth++;
-        var body = ResolveStmts(branch.Body);
-        if (isLoop)
-            loopDepth--;
-        Scopes.EndScope();
-        return new(resolved.Expr, body, branch.Position);
+        int outerLoopDepth = loopDepth;
+
+        try
+        {
+            var resolved = ResolveExpr(branch.Expr);
+            resolved.Symbol.RejectIfNotSymbol(Symbols.Bool, branch);
+
+            Scopes.BeginScope();
+
+            if (isLoop)
+                loopDepth++;
+
+            var body = ResolveStmts(branch.Body);
+
+            return new(resolved.Expr, body, branch.Position);
+        }
+        finally
+        {
+            loopDepth = outerLoopDepth;
+            Scopes.EndScope();
+        }
     }
 
     Resolved ResolveExpr(Expr expr)
@@ -408,8 +453,9 @@ class Semantics
                     if (Overloads.ContainsKey(nameExpr.Name))
                         throw new Error($"Overload '{nameExpr.Name}' cannot be loaded", nameExpr);
                     var local = Scopes.Resolve(nameExpr.Name, nameExpr.Position);
-                    Scopes.SaveLocal(nameExpr, local);
-                    return new(nameExpr, local.Symbol);
+                    var newExpr = nameExpr with { };
+                    Scopes.SaveLocal(newExpr, local);
+                    return new(newExpr, local.Symbol);
                 }
 
             case AssignExpr assignExpr:
@@ -661,8 +707,9 @@ class Semantics
                         if (local.IsConst)
                             throw new Error($"Cannot address const '{nameExpr.Name}'");
                         var pointer = new PointerSymbol(local.Symbol);
-                        Scopes.SaveLocal(nameExpr, local);
-                        return new(addressOfExpr, pointer);
+                        var newExpr = nameExpr with { };
+                        Scopes.SaveLocal(newExpr, local);
+                        return new(addressOfExpr with { Target = newExpr }, pointer);
                     }
                     else if (addressOfExpr.Target is DerefExpr derefExpr)
                     {

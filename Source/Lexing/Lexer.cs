@@ -106,82 +106,90 @@ class Lexer
 
         while (NotAtEnd())
         {
-            if (char.IsWhiteSpace(Char()))
+            try
             {
-                Next();
-                continue;
-            }
-
-            if (NotAtEnd(1))
-            {
-                string doubleChar = $"{Char(0)}{Char(1)}";
-                if (doubleChar == "//")
+                if (char.IsWhiteSpace(Char()))
                 {
                     Next();
-                    Next();
-                    while (NotAtEnd() && Char() != '\n')
+                    continue;
+                }
+
+                if (NotAtEnd(1))
+                {
+                    string doubleChar = $"{Char(0)}{Char(1)}";
+                    if (doubleChar == "//")
+                    {
                         Next();
+                        Next();
+                        while (NotAtEnd() && Char() != '\n')
+                            Next();
+                        continue;
+                    }
+                    if (s_symbols.TryGetValue(doubleChar, out TokenType value))
+                    {
+                        tokens.Add(new Token(value, doubleChar, CurrentPos));
+                        Next();
+                        Next();
+                        continue;
+                    }
+                }
+
+                if (s_symbols.TryGetValue(Char().ToString(), out TokenType otherValue))
+                {
+                    tokens.Add(new Token(otherValue, Char().ToString(), CurrentPos));
+                    Next();
                     continue;
                 }
-                if (s_symbols.TryGetValue(doubleChar, out TokenType value))
+
+                if (Char() == '"')
                 {
-                    tokens.Add(new Token(value, doubleChar, CurrentPos));
+                    tokens.Add(LexString());
+                    continue;
+                }
+
+                if (char.IsLetter(Char()) || Char() == '_')
+                {
+                    tokens.Add(LexAlpha());
+                    continue;
+                }
+
+                if (char.IsDigit(Char()))
+                {
+                    tokens.Add(LexNumber());
+                    continue;
+                }
+
+                if (Char() == '\'')
+                {
+                    Position position = CurrentPos;
+
                     Next();
+
+                    char c;
+
+                    if (Char() == '\\')
+                        c = LexEscape();
+                    else
+                    {
+                        c = Char();
+                        Next();
+                    }
+
+                    if (!NotAtEnd() || Char() != '\'')
+                        throw new Error("Unterminated character", CurrentPos);
+
+                    tokens.Add(new Token(TokenType.Char, c.ToString(), position));
                     Next();
                     continue;
                 }
-            }
 
-            if (s_symbols.TryGetValue(Char().ToString(), out TokenType otherValue))
+                throw new Error($"Unexpected character '{Char()}'", CurrentPos);
+            }
+            catch (Error error)
             {
-                tokens.Add(new Token(otherValue, Char().ToString(), CurrentPos));
-                Next();
-                continue;
+                Error.ErrorReports.Add(error);
+                Synchronize();
             }
-
-            if (Char() == '"')
-            {
-                tokens.Add(LexString());
-                continue;
-            }
-
-            if (char.IsLetter(Char()) || Char() == '_')
-            {
-                tokens.Add(LexAlpha());
-                continue;
-            }
-
-            if (char.IsDigit(Char()))
-            {
-                tokens.Add(LexNumber());
-                continue;
-            }
-
-            if (Char() == '\'')
-            {
-                Position position = CurrentPos;
-
-                Next();
-
-                char c;
-
-                if (Char() == '\\')
-                    c = LexEscape();
-                else
-                {
-                    c = Char();
-                    Next();
-                }
-
-                if (!NotAtEnd() || Char() != '\'')
-                    throw new Error("Unterminated character", CurrentPos);
-
-                tokens.Add(new Token(TokenType.Char, c.ToString(), position));
-                Next();
-                continue;
-            }
-
-            throw new Error($"Unexpected character '{Char()}'", CurrentPos);
         }
 
         tokens.Add(new Token(TokenType.Eof, "End of File", CurrentPos));
@@ -359,5 +367,11 @@ class Lexer
         else
             CurrentPos.Column++;
         _i++;
+    }
+
+    void Synchronize()
+    {
+        while (NotAtEnd() && !char.IsWhiteSpace(Char()))
+            Next();
     }
 }

@@ -19,6 +19,8 @@ public interface IPosition
 
 class Error : Exception
 {
+    public static List<Error> ErrorReports = [];
+
     public Position? Position { get; }
 
     public Error(string message, Position? position) : base(message)

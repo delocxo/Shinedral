@@ -41,7 +41,7 @@ static class Scopes
             throw new Error($"'{name}' is const, thus cannot be reassigned", position);
 
         if (!local.Symbol.CanBeAssignedBy(valueSymbol))
-            throw new Error($"Cannot assign '{valueSymbol}' to '{local.Symbol}'");
+            throw new Error($"Cannot assign '{valueSymbol}' to '{local.Symbol}'", position);
 
         return local;
     }

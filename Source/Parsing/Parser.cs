@@ -20,7 +20,15 @@ class Parser
 
         while (NotAtEnd())
         {
-            stmts.Add(ParseStmt());
+            try
+            {
+                stmts.Add(ParseStmt());
+            }
+            catch (Error error)
+            {
+                Error.ErrorReports.Add(error);
+                Synchronize();
+            }
         }
 
         return stmts;
@@ -73,6 +81,33 @@ class Parser
             return ParseImport();
 
         return ParseBare();
+    }
+
+    void Synchronize(bool consumeBrace = true)
+    {
+        while (NotAtEnd())
+        {
+            if (Check(TokenType.Semicolon))
+            {
+                Next();
+                return;
+            }
+
+            if (Check(TokenType.RightBrace))
+            {
+                if (consumeBrace)
+                    Next();
+                return;
+            }
+
+            if (Check(
+                TokenType.Function,
+                TokenType.Variadic,
+                TokenType.Extern))
+                return;
+
+            Next();
+        }
     }
 
     Error ThrowUnexpected()
@@ -302,7 +337,7 @@ class Parser
             return new AstFunctionSymbol(returnSymbol, parameters, isVariadic, pos);
         }
 
-        string name = Expect(TokenType.Identifier);
+        string name = ParseName("Expected type name");
 
         AstSymbol symbol = new AstNameSymbol(name, pos);
 
@@ -341,7 +376,17 @@ class Parser
         Expect(TokenType.LeftBrace);
 
         while (NotAtEnd() && !Check(TokenType.RightBrace))
-            stmts.Add(ParseStmt());
+        {
+            try
+            {
+                stmts.Add(ParseStmt());
+            }
+            catch (Error error)
+            {
+                Error.ErrorReports.Add(error);
+                Synchronize(false);
+            }
+        }
 
         Expect(TokenType.RightBrace);
 
