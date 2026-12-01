@@ -758,7 +758,7 @@ class Parser
     {
         Expr left = ParsePrimary();
 
-        while (Check(TokenType.LeftParen, TokenType.LeftBracket, TokenType.Period))
+        while (Check(TokenType.LeftParen, TokenType.LeftBracket, TokenType.Period, TokenType.SkinnyArrow))
         {
             if (Check(TokenType.LeftParen))
             {
@@ -798,6 +798,19 @@ class Parser
                 string name = ParseName();
 
                 left = new MemberExpr(left, name);
+
+                continue;
+            }
+
+            if (Check(TokenType.SkinnyArrow))
+            {
+                var pos = PosNext();
+                var name = ParseName();
+
+                left = new MemberExpr(
+                    new DerefExpr(left, pos),
+                    name
+                );
 
                 continue;
             }

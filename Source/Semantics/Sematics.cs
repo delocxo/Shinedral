@@ -206,6 +206,68 @@ class Semantics
         visitStates[thisStruct] = VisitState.Visited;
     }
 
+    (FunctionSymbol Function, BoundFunctionStmt Stmt) BoundFunction(FunctionStmt functionStmt, FunctionSymbol symbol)
+    {
+        var previousScopes = Scopes.ScopesData;
+
+        try
+        {
+            Scopes.ScopesData = new([previousScopes.Last()]);
+            Scopes.BeginScope();
+
+            foreach (var parameter in symbol.Parameters)
+            {
+                var local = Scopes.Declare(parameter.Name, parameter.Symbol, false, functionStmt);
+                Scopes.SaveLocal(parameter, local);
+            }
+
+            var readPerms = functionStmt.FieldPermissions
+                .Where(x => x.IsReadAccess)
+                .GroupBy(x => (StructSymbol)Symbols.Registery[x.ParentName])
+                .ToDictionary(x => x.Key, x => x.Select(p => p.FieldName).ToHashSet());
+
+            var writePerms = functionStmt.FieldPermissions
+                .Where(x => !x.IsReadAccess)
+                .GroupBy(x => (StructSymbol)Symbols.Registery[x.ParentName])
+                .ToDictionary(x => x.Key, x => x.Select(p => p.FieldName).ToHashSet());
+
+            var semantics = new Semantics()
+            {
+                BoundFunctions = BoundFunctions,
+                ExternFunctions = ExternFunctions,
+                Overloads = Overloads,
+                SemanticFieldInfo = SemanticFieldInfo,
+                ReadPermissions = readPerms,
+                WritePermissions = writePerms,
+                ReturnType = symbol.ReturnSymbol
+            };
+
+            var body = semantics.ResolveStmts(functionStmt.Body);
+
+            if (!symbol.ReturnSymbol.Compare(Symbols.Void) &&
+                (body.Count == 0 ||
+                body[^1] is not ReturnStmt functionReturn ||
+                functionReturn.Expr is null))
+                throw new Error($"'{functionStmt.Name}' must have a final return value", functionStmt);
+
+            return (
+                symbol,
+                new BoundFunctionStmt(
+                    symbol.Name,
+                    symbol.ReturnSymbol,
+                    symbol.Parameters,
+                    body,
+                    functionStmt.Position
+                )
+            );
+        }
+        finally
+        {
+            Scopes.EndScope();
+            Scopes.ScopesData = previousScopes;
+        }
+    }
+
 
     Stmt ResolveStmt(Stmt stmt)
     {
@@ -214,62 +276,10 @@ class Semantics
 
         if (stmt is FunctionStmt functionStmt)
         {
-            try
-            {
-                if (!Scopes.AtGlobalLevel)
-                    throw new Error($"Can only declare functions at the global scope", stmt);
+            if (!Scopes.AtGlobalLevel)
+                throw new Error($"Can only declare functions at the global scope", functionStmt);
 
-                var symbol = BoundFunctions[functionStmt.Name];
-
-                Scopes.BeginScope();
-
-                foreach (var parameter in symbol.Parameters)
-                {
-                    var local = Scopes.Declare(parameter.Name, parameter.Symbol, false, stmt);
-                    Scopes.SaveLocal(parameter, local);
-                }
-
-                var readPerms = functionStmt.FieldPermissions
-                    .Where(x => x.IsReadAccess)
-                    .GroupBy(x => (StructSymbol)Symbols.Registery[x.ParentName])
-                    .ToDictionary(x => x.Key, x => x.Select(p => p.FieldName).ToHashSet());
-
-                var writePerms = functionStmt.FieldPermissions
-                    .Where(x => !x.IsReadAccess)
-                    .GroupBy(x => (StructSymbol)Symbols.Registery[x.ParentName])
-                    .ToDictionary(x => x.Key, x => x.Select(p => p.FieldName).ToHashSet());
-
-                var semantics = new Semantics()
-                {
-                    BoundFunctions = BoundFunctions,
-                    ExternFunctions = ExternFunctions,
-                    Overloads = Overloads,
-                    SemanticFieldInfo = SemanticFieldInfo,
-                    ReadPermissions = readPerms,
-                    WritePermissions = writePerms,
-                    ReturnType = symbol.ReturnSymbol
-                };
-
-                var body = semantics.ResolveStmts(functionStmt.Body);
-
-                if (!symbol.ReturnSymbol.Compare(Symbols.Void) &&
-                    (body.Count == 0 ||
-                    body[^1] is not ReturnStmt functionReturn ||
-                    functionReturn.Expr is null))
-                    throw new Error($"'{functionStmt.Name}' must have a final return value", functionStmt);
-
-                return new BoundFunctionStmt(
-                    functionStmt.Name,
-                    symbol.ReturnSymbol,
-                    symbol.Parameters,
-                    body,
-                    stmt.Position
-                );
-            }
-            finally
-            {
-                Scopes.EndScope();
-            }
+            return BoundFunction(functionStmt, BoundFunctions[functionStmt.Name]).Stmt;
         }
 
         if (stmt is ReturnStmt returnStmt)

@@ -1,6 +1,12 @@
-import "array.shn";
+import "memory.shn";
+
+struct mem
+{
+    x: i32;
+}
 
 function main() -> i32 {
-    var array: Array* = arrayCreate(sizeof(i32), null);
+    var test: mem* = bitcast(malloc(sizeof(mem)), mem*);
+    test->x = 100i32;
     return 0i32;
 }

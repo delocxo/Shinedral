@@ -4,6 +4,7 @@
 ## Get latest from `dotnet new gitignore`
 
 vscode-shinedral
+Project
 
 # dotenv files
 .env

@@ -1,1 +1,0 @@
-extern variadic print(format: u8*) : print -> i32;
