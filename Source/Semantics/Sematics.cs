@@ -10,7 +10,7 @@ enum VisitState
     Visited
 }
 
-class Semantics
+partial class Semantics
 {
     public Dictionary<string, FunctionSymbol> BoundFunctions { get; set; } = [];
     public Dictionary<string, FunctionSymbol> ExternFunctions { get; set; } = [];
@@ -18,7 +18,9 @@ class Semantics
     public Dictionary<StructSymbol, Dictionary<string, SemanticFieldInfo>> SemanticFieldInfo { get; set; } = [];
     public Dictionary<StructSymbol, HashSet<string>> ReadPermissions = [];
     public Dictionary<StructSymbol, HashSet<string>> WritePermissions = [];
+    public Dictionary<string, EnumSymbol> Enums = [];
     public Symbol ReturnType { get; set; } = Symbols.Void;
+    public bool InsideVariadic { get; set; } = false;
 
     int loopDepth;
 
@@ -34,8 +36,70 @@ class Semantics
                 {
                     if (stmt is StructStmt structStmt)
                     {
+                        if (structStmt.IsState)
+                            VerfiyName(structStmt.Name, structStmt);
+
                         if (!Symbols.Registery.TryAdd(structStmt.Name, new StructSymbol(structStmt.Name, [], structStmt.IsState)))
                             throw new Error($"'{structStmt.Name}' is already a type", structStmt);
+                    }
+
+                    if (stmt is EnumStmt enumStmt)
+                    {
+                        VerfiyName(enumStmt.Name, enumStmt, !enumStmt.IsPartial);
+
+                        var symbol = ResolveSymbol(enumStmt.Symbol);
+                        if (symbol is not NumericSymbol numericSymbol || numericSymbol.IsFloat)
+                            throw new Error($"'{symbol}' is not a valid enum type", enumStmt);
+
+                        if (!Enums.TryGetValue(enumStmt.Name, out var enumSymbol))
+                        {
+                            if (Symbols.Registery.ContainsKey(enumStmt.Name))
+                                throw new Error($"'{enumStmt.Name}' is already a type", enumStmt);
+
+                            Symbols.Register((symbol, enumStmt.Name));
+
+                            enumSymbol = new EnumSymbol(
+                                enumStmt.Name,
+                                [],
+                                enumStmt.IsPartial,
+                                symbol
+                            );
+
+                            Enums[enumStmt.Name] = enumSymbol;
+                        }
+                        else
+                        {
+                            if (!enumSymbol.IsPartial)
+                                throw new Error($"'{enumStmt.Name}' is not partial");
+
+                            if (!enumSymbol.Symbol.Compare(symbol))
+                                throw new Error($"Partial enum '{enumStmt.Name}' contains '{enumSymbol.Symbol}', got '{symbol}'");
+                        }
+
+                        foreach (var value in enumStmt.Values)
+                        {
+                            var result = Evaluate(value.Value);
+
+                            if (!enumSymbol.Symbol.Compare(result.Symbol))
+                                throw new Error($"Enum value '{value.Name}' is '{result.Symbol}', enum '{enumSymbol.Name}' expects '{enumSymbol.Symbol}'", value);
+
+                            if (enumSymbol.Values.TryGetValue(value.Name, out var other))
+                            {
+                                Error.ErrorReports.Add(new($"Naming conflict with '{value.Name}' of '{enumSymbol.Name}'", value.Position));
+                                throw new Error($"Naming conflict with '{value.Name}' of '{enumSymbol.Name}'", other.Position);
+                            }
+
+                            var conflict = enumSymbol.Values.Values
+                                .FirstOrDefault(x => x.Value == result.Value);
+
+                            if (conflict.Name is not null)
+                            {
+                                Error.ErrorReports.Add(new($"Value conflict between '{value.Name}' and '{conflict.Name}' of '{enumSymbol.Name}'", value.Position));
+                                throw new Error($"Value conflict Between '{conflict.Name}' and '{value.Name}' of '{enumSymbol.Name}'", conflict.Position);
+                            }
+
+                            enumSymbol.Values.Add(value.Name, (result.Value, value.Name, value.Position));
+                        }
                     }
                 }
 
@@ -239,7 +303,9 @@ class Semantics
                 SemanticFieldInfo = SemanticFieldInfo,
                 ReadPermissions = readPerms,
                 WritePermissions = writePerms,
-                ReturnType = symbol.ReturnSymbol
+                Enums = Enums,
+                ReturnType = symbol.ReturnSymbol,
+                InsideVariadic = functionStmt.isVariaic
             };
 
             var body = semantics.ResolveStmts(functionStmt.Body);
@@ -278,6 +344,9 @@ class Semantics
         {
             if (!Scopes.AtGlobalLevel)
                 throw new Error($"Can only declare functions at the global scope", functionStmt);
+
+            if (!BoundFunctions.TryGetValue(functionStmt.Name, out var function))
+                throw new Error($"Function '{functionStmt.Name}' does not exist, most likely a binding error", functionStmt);
 
             return BoundFunction(functionStmt, BoundFunctions[functionStmt.Name]).Stmt;
         }
@@ -432,6 +501,13 @@ class Semantics
             return stmt;
         }
 
+        if (stmt is EnumStmt)
+        {
+            if (!Scopes.AtGlobalLevel)
+                throw new Error($"Can only declare enumes at the global scope", stmt);
+            return stmt;
+        }
+
         throw new UnreachableException($"Invalid Statement: '{stmt.GetType().Name}'");
     }
 
@@ -439,12 +515,13 @@ class Semantics
     {
         int outerLoopDepth = loopDepth;
 
+        var resolved = ResolveExpr(branch.Expr);
+        resolved.Symbol.RejectIfNotSymbol(Symbols.Bool, branch);
+
+        Scopes.BeginScope();
+
         try
         {
-            var resolved = ResolveExpr(branch.Expr);
-            resolved.Symbol.RejectIfNotSymbol(Symbols.Bool, branch);
-
-            Scopes.BeginScope();
 
             if (isLoop)
                 loopDepth++;
@@ -579,6 +656,8 @@ class Semantics
                         TokenType.IsEqual or
                         TokenType.NotEqual)
                     {
+                        if (left.Symbol is StructSymbol)
+                            throw new Error($"Cannot equality compare structs, compared '{left.Symbol}'", binaryExpr);
                         return new(newExpr, Symbols.Bool);
                     }
 
@@ -606,7 +685,11 @@ class Semantics
                     }
 
                     if (binaryExpr.Op is TokenType.Sub && left.Symbol is PointerSymbol)
+                    {
+                        if (left.Symbol.Compare(Symbols.VoidPointer))
+                            throw new Error($"Cannot subtract two void pointers", binaryExpr);
                         return new(newExpr, Symbols.Int64);
+                    }
 
                     if (left.Symbol is not NumericSymbol)
                         throw new Error($"'{left.Symbol}' cannot participate in arithmetic", binaryExpr);
@@ -886,6 +969,16 @@ class Semantics
 
             case MemberExpr memberExpr:
                 {
+                    if (memberExpr.Target is NameExpr nameExpr)
+                    {
+                        if (Enums.TryGetValue(nameExpr.Name, out var symbol))
+                        {
+                            if (!symbol.Values.TryGetValue(memberExpr.Member, out var result))
+                                throw new Error($"'{nameExpr.Name}' does not contain value '{memberExpr.Member}'", memberExpr);
+
+                            return new(new BoundIntExpr(result.Value, symbol.Symbol, memberExpr.Position), symbol.Symbol);
+                        }
+                    }
                     return ResolveMember(memberExpr, FieldAccessMode.Read);
                 }
 
@@ -899,7 +992,11 @@ class Semantics
                 }
 
             case VaStartExpr vaStartExpr:
-                return new(vaStartExpr, Symbols.VaList);
+                {
+                    if (!InsideVariadic)
+                        throw new Error($"Cannot use va_start outside a variadic function", vaStartExpr.Position);
+                    return new(vaStartExpr, Symbols.VaList);
+                }
 
             case VaArgExpr vaArgExpr:
                 {
@@ -991,7 +1088,7 @@ class Semantics
             throw new Error("Funciton 'main' cannot be overloaded");
     }
 
-    void VerfiyName(string name, IPosition position)
+    void VerfiyName(string name, IPosition position, bool checkEnum = true)
     {
         if (BoundFunctions.ContainsKey(name) || ExternFunctions.ContainsKey(name))
             throw new Error($"'{name}' is an existing function", position);
@@ -1003,6 +1100,9 @@ class Semantics
             symbol is StructSymbol structSymbol &&
             structSymbol.IsState)
             throw new Error($"'{name}' is an existing state", position);
+
+        if (Enums.ContainsKey(name) && checkEnum)
+            throw new Error($"'{name}' is an existing enum", position);
     }
 
     DerefExpr ResolveIndexExpr(IndexExpr indexExpr)

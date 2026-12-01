@@ -61,9 +61,11 @@ finally
     {
         Console.Error.WriteLine($"Build failed with {Error.ErrorReports.Count} error(s) in {secondsFormated} seconds.");
         Error.ErrorReports.ForEach(err => err.Print());
+        Environment.Exit(1);
     }
     else
     {
         Console.Error.WriteLine($"Build succeeded in {secondsFormated} seconds.");
+        Environment.Exit(0);
     }
 }

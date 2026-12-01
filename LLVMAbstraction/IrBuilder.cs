@@ -438,6 +438,13 @@ class IrBuilder
         return new IrValue(IrType.Pointer, name);
     }
 
+    public IrValue ExtrctValue(IrValue aggregate, IrType type, int index)
+    {
+        var temp = GetNextTemporaryName();
+        Emit($"{temp} = extractvalue {aggregate.IrType} {aggregate.Operand}, {index}");
+        return new IrValue(type, temp);
+    }
+
     public IrValue Const(IrType type, string operand)
         => new(type, operand);
 

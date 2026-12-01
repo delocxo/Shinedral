@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using LLVMAbstraction;
 
 record Symbol(string Name, bool IsPointer = false)
@@ -134,6 +135,12 @@ record PointerSymbol(Symbol InnerSymbol) : Symbol($"{InnerSymbol}*", true)
 record NullSymbol() : Symbol("null", true);
 record StructSymbol(string Name, Dictionary<string, Symbol> Fields, bool IsState) : Symbol(Name, false);
 record VaListSymbol() : Symbol("va_list", true);
+record EnumSymbol(
+    string Name,
+    Dictionary<string, (BigInteger Value, string Name, Position Position)> Values,
+    bool IsPartial,
+    Symbol Symbol
+);
 
 static class Symbols
 {

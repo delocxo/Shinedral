@@ -133,7 +133,7 @@ class IrGeneration
 
             GenerateStmts(functionStmt.Body);
 
-            if (functionStmt.ReturnSymbol.Compare(Symbols.Void))
+            if (functionStmt.ReturnSymbol.Compare(Symbols.Void) && !ir.IsBlockTerminated)
                 ir.ReturnVoid();
 
             isInsideFunction = false;
@@ -615,10 +615,15 @@ class IrGeneration
 
             case BoundMemberExpr boundMemberExpr:
                 {
-                    var address = GenerateAddress(boundMemberExpr);
                     var memberType = boundMemberExpr.StructSymbol.Fields
                         .ElementAt(boundMemberExpr.Index).Value.ToIr(this);
-                    return ir.Load(memberType, address);
+
+                    if (HasAddress(boundMemberExpr.Target))
+                        return ir.Load(memberType, GenerateAddress(boundMemberExpr));
+
+                    var aggregate = GenerateExpr(boundMemberExpr.Target);
+
+                    return ir.ExtrctValue(aggregate, memberType, boundMemberExpr.Index);
                 }
 
             case BoundMemberAssignExpr boundMemberAssignExpr:
@@ -704,4 +709,11 @@ class IrGeneration
     {
         ir.CombineBuffers();
     }
+
+    bool HasAddress(Expr expr) => expr switch
+    {
+        NameExpr or BoundStateExpr or BoundDerefExpr => true,
+        BoundMemberExpr member => HasAddress(member.Target),
+        _ => false
+    };
 }

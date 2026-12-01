@@ -95,3 +95,5 @@ record FieldInfo(
 );
 record StructStmt(string Name, List<FieldInfo> Fields, bool IsState, Position Position) : Stmt(true, Position);
 record ImportStmt(string Path, Position Position) : Stmt(true, Position);
+record EnumValue(string Name, Expr Value, Position Position) : IPosition;
+record EnumStmt(string Name, AstSymbol Symbol, bool IsPartial, List<EnumValue> Values, Position Position) : Stmt(true, Position);

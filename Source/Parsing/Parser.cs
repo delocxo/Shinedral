@@ -83,6 +83,9 @@ class Parser
         if (Check(TokenType.State))
             return ParseStruct(true);
 
+        if (Check(TokenType.Enum, TokenType.Partial))
+            return ParseEnum();
+
         return ParseBare();
     }
 
@@ -365,6 +368,48 @@ class Parser
         var path = Expect(TokenType.String);
         Expect(TokenType.Semicolon);
         return new(path, pos);
+    }
+
+    EnumStmt ParseEnum()
+    {
+        EnumValue ParseEnumValue()
+        {
+            var pos = CurrentPos();
+
+            string name = ParseName();
+
+            Expect(TokenType.Equal);
+
+            var expr = ParseExpr();
+
+            return new(name, expr, pos);
+        }
+
+        var pos = CurrentPos();
+
+        bool isPartial = Match(TokenType.Partial);
+
+        Expect(TokenType.Enum);
+
+        string name = ParseName();
+
+        Expect(TokenType.Colon);
+
+        var symbol = ParseSymbol();
+
+        Expect(TokenType.LeftBrace);
+
+        if (Match(TokenType.RightBrace))
+            return new(name, symbol, isPartial, [], pos);
+
+        List<EnumValue> values = [ParseEnumValue()];
+
+        while (Match(TokenType.Comma))
+            values.Add(ParseEnumValue());
+
+        Expect(TokenType.RightBrace);
+
+        return new(name, symbol, isPartial, values, pos);
     }
 
     FieldAccess ParseFieldAccess()

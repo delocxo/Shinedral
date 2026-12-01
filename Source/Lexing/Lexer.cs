@@ -38,7 +38,9 @@ class Lexer
         { "import", TokenType.Import },
         { "public", TokenType.Public },
         { "guarded", TokenType.Guarded },
-        { "state", TokenType.State }
+        { "state", TokenType.State },
+        { "enum", TokenType.Enum },
+        { "partial", TokenType.Partial }
     };
 
     static Dictionary<string, TokenType> s_symbols = new Dictionary<string, TokenType>()
@@ -167,6 +169,9 @@ class Lexer
                     Position position = CurrentPos;
 
                     Next();
+
+                    if (!NotAtEnd())
+                        throw new Error($"Unterminated character literal", CurrentPos);
 
                     char c;
 
