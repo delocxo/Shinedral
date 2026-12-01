@@ -47,6 +47,7 @@ record EraseExpr(Expr Expr, Position Position) : Expr(Position);
 record BoundEraseExpr(Resolved Resolved, Position Position) : Expr(Position);
 record UneraseExpr(Expr Expr, AstSymbol AstSymbol, Position Position) : Expr(Position);
 record BoundUneraseExpr(Expr Expr, Symbol Symbol, Position Position) : Expr(Position);
+record BoundStateExpr(StructSymbol StructSymbol, Position Position) : Expr(Position);
 
 abstract record AstSymbol(Position Position) : IPosition;
 record AstNameSymbol(string Name, Position Position) : AstSymbol(Position);
@@ -92,5 +93,5 @@ record FieldInfo(
     FieldAccess ReadAccess = FieldAccess.Public,
     FieldAccess WriteAccess = FieldAccess.Public
 );
-record StructStmt(string Name, List<FieldInfo> Fields, Position Position) : Stmt(true, Position);
+record StructStmt(string Name, List<FieldInfo> Fields, bool IsState, Position Position) : Stmt(true, Position);
 record ImportStmt(string Path, Position Position) : Stmt(true, Position);

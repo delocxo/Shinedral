@@ -132,7 +132,7 @@ record PointerSymbol(Symbol InnerSymbol) : Symbol($"{InnerSymbol}*", true)
     }
 }
 record NullSymbol() : Symbol("null", true);
-record StructSymbol(string Name, Dictionary<string, Symbol> Fields) : Symbol(Name, false);
+record StructSymbol(string Name, Dictionary<string, Symbol> Fields, bool IsState) : Symbol(Name, false);
 record VaListSymbol() : Symbol("va_list", true);
 
 static class Symbols

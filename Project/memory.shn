@@ -1,9 +1,0 @@
-extern function malloc(size: u64) -> void*;
-extern function calloc(num: u64, size: u64) -> void*;
-extern function realloc(ptr: void*, size: u64) -> void*;
-extern function free(ptr: void*) -> void;
-extern function memcpy(dest: void*, src: void*, n: u64) -> void*;
-extern function memmove(dest: void*, src: void*, n: u64) -> void*;
-extern function memset(s: void*, c: i32, n: u64) -> void*;
-extern function memcmp(s1: void*, s2: void*, n: u64) -> i32;
-extern function memchr(s: void*, c: i32, n: u64) -> void*;

@@ -80,6 +80,9 @@ class Parser
         if (Check(TokenType.Import))
             return ParseImport();
 
+        if (Check(TokenType.State))
+            return ParseStruct(true);
+
         return ParseBare();
     }
 
@@ -286,7 +289,7 @@ class Parser
         return new(Initializer, condition, increment, body, pos);
     }
 
-    StructStmt ParseStruct()
+    StructStmt ParseStruct(bool isState = false)
     {
         FieldInfo ParseField()
         {
@@ -337,12 +340,12 @@ class Parser
         string name = ParseName();
 
         if (Match(TokenType.Semicolon))
-            return new(name, [], pos);
+            return new(name, [], isState, pos);
 
         Expect(TokenType.LeftBrace);
 
         if (Match(TokenType.RightBrace))
-            return new(name, [], pos);
+            return new(name, [], isState, pos);
 
         List<FieldInfo> fields = [ParseField()];
 
@@ -353,7 +356,7 @@ class Parser
 
         Expect(TokenType.RightBrace);
 
-        return new(name, fields, pos);
+        return new(name, fields, isState, pos);
     }
 
     ImportStmt ParseImport()

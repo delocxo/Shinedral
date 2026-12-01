@@ -429,6 +429,15 @@ class IrBuilder
         return new IrValue(aggregate.IrType, temp);
     }
 
+    public IrValue DeclareGlobal(string name, IrType type, Initializer initializer, bool isConstant = false, bool isInternal = false)
+    {
+        name = $"@{name}";
+        string internalString = isInternal ? "internal " : "";
+        string globalString = isConstant ? "constant" : "global";
+        Emit($"{name} = {internalString}{globalString} {type} {initializer}", _globalBuffer);
+        return new IrValue(IrType.Pointer, name);
+    }
+
     public IrValue Const(IrType type, string operand)
         => new(type, operand);
 

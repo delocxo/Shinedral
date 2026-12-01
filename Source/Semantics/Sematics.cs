@@ -34,7 +34,7 @@ class Semantics
                 {
                     if (stmt is StructStmt structStmt)
                     {
-                        if (!Symbols.Registery.TryAdd(structStmt.Name, new StructSymbol(structStmt.Name, [])))
+                        if (!Symbols.Registery.TryAdd(structStmt.Name, new StructSymbol(structStmt.Name, [], structStmt.IsState)))
                             throw new Error($"'{structStmt.Name}' is already a type", structStmt);
                     }
                 }
@@ -853,7 +853,7 @@ class Semantics
                     if (!Symbols.Registery.TryGetValue(constructorExpr.Name, out var symbol))
                         throw new Error($"'{constructorExpr.Name}' does not exist", constructorExpr);
 
-                    if (symbol is not StructSymbol structSymbol)
+                    if (symbol is not StructSymbol structSymbol || structSymbol.IsState)
                         throw new Error($"'{constructorExpr.Name}' is not constructable", constructorExpr);
 
                     var fields = structSymbol.Fields;
@@ -943,6 +943,10 @@ class Semantics
         {
             if (!Symbols.Registery.TryGetValue(astNameSymbol.Name, out var symbol))
                 throw new Error($"'{astNameSymbol.Name}' is not a valid type", astSymbol);
+
+            if (symbol is StructSymbol structSymbol && structSymbol.IsState)
+                throw new Error($"'{astNameSymbol.Name}' cannot be used as a type", astNameSymbol);
+
             return symbol;
         }
 
@@ -994,6 +998,11 @@ class Semantics
 
         if (Overloads.ContainsKey(name))
             throw new Error($"'{name}' is an existing overload", position);
+
+        if (Symbols.Registery.TryGetValue(name, out var symbol) &&
+            symbol is StructSymbol structSymbol &&
+            structSymbol.IsState)
+            throw new Error($"'{name}' is an existing state", position);
     }
 
     DerefExpr ResolveIndexExpr(IndexExpr indexExpr)
@@ -1204,6 +1213,16 @@ class Semantics
 
         if (memberExpr.Target is MemberExpr inner)
             target = ResolveMember(inner, accessMode);
+        else if (memberExpr.Target is NameExpr nameExpr &&
+            Symbols.Registery.TryGetValue(nameExpr.Name, out var symbol) &&
+            symbol is StructSymbol stateStructSymbol &&
+            stateStructSymbol.IsState)
+        {
+            target = new(
+                new BoundStateExpr(stateStructSymbol, memberExpr.Position),
+                stateStructSymbol
+            );
+        }
         else
             target = ResolveExpr(memberExpr.Target);
 

@@ -12,6 +12,7 @@ class IrGeneration
     Dictionary<string, IrFunction> functions = [];
     Dictionary<Local, IrValue> locals = [];
     Stack<(IrLabel ContinueLabel, IrLabel EndLabel)> loopLabelStack = [];
+    Dictionary<StructSymbol, IrValue> states = [];
 
     bool isInsideFunction;
 
@@ -70,8 +71,21 @@ class IrGeneration
             var fieldTypes = structSymbol.Fields
                .Select(x => x.Value.ToIr(this))
                .ToArray();
+
             var irStruct = Structs[structSymbol];
             ir.DefineStruct(irStruct.Name, fieldTypes);
+
+            if (structSymbol.IsState)
+            {
+                var state = ir.DeclareGlobal(
+                    structSymbol.Name,
+                    irStruct,
+                    Initializers.ZeroInitializer,
+                    isInternal: true
+                );
+
+                states[structSymbol] = state;
+            }
         }
     }
 
@@ -647,6 +661,11 @@ class IrGeneration
                     var address = GenerateExpr(boundUneraseExpr.Expr);
                     return ir.Load(boundUneraseExpr.Symbol.ToIr(this), address);
                 }
+
+            case BoundStateExpr boundStateExpr:
+                {
+                    return states[boundStateExpr.StructSymbol];
+                }
         }
 
         throw new UnreachableException(expr.GetType().Name);
@@ -668,6 +687,10 @@ class IrGeneration
             var address = GenerateAddress(boundMemberExpr.Target);
             var type = boundMemberExpr.StructSymbol.ToIr(this);
             return ir.FieldAddress(type, address, boundMemberExpr.Index);
+        }
+        else if (expr is BoundStateExpr boundStateExpr)
+        {
+            return states[boundStateExpr.StructSymbol];
         }
         throw new UnreachableException(expr.GetType().Name);
     }
